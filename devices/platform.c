@@ -58,6 +58,7 @@ static const MacProfile chosen_profiles[] = {
     {"Mac17,4", "MacBook Air 15\" (M5)", "Apple M5"},
     {"Mac17,5", "MacBook Pro 14\" (M5)", "Apple M5"},
     {"Mac17,13", "MacBook Pro 14-inch", "Apple M5 Pro"},
+    {"Macmini8,1", "Mac mini", "Apple M1"},
 };
 
 /* Apple's registered OUIs, the ones its Macs' Ethernet addresses start with. */
@@ -167,6 +168,14 @@ int hv_platform_mlb_valid(const char *mlb) {
         sum += (size_t)(((i & 1) == (len & 1)) ? 3 : 1) * (size_t)(p - alphabet);
     }
     return sum % 34 == 0;
+}
+
+int hv_platform_mlb_matches_serial(const char *mlb, const char *serial) {
+    if (!hv_platform_mlb_valid(mlb) || !serial) return 0;
+    size_t slen = strlen(serial);
+    if (slen == 12) return strncmp(mlb, serial, 3) == 0;
+    if (slen >= 5) return strncmp(mlb, serial, 5) == 0;
+    return 0;
 }
 
 void hv_platform_uuid_text(const uint8_t uuid[16], char out[37]) {

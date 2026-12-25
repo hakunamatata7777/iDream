@@ -12,11 +12,13 @@ enum MacHardwareIdentity {
 
     static let defaultProductName = "MacBook Pro 14-inch"
     static let defaultModelID = "Mac17,13"
-    static let defaultBoardID = "J714AP"
+    static let defaultBoardID = "J714sAP"
     static let defaultChipName = "Apple M5 Pro"
+    static let classicModelID = "Macmini8,1"
 
     static let presets: [Preset] = [
-        Preset(id: "pro14m5p", title: "Pro 14\" M5 Pro", productName: "MacBook Pro 14-inch", modelID: "Mac17,13", boardID: "J714AP", chipName: "Apple M5 Pro"),
+        Preset(id: "mini81", title: "iCloud Classic", productName: "Mac mini", modelID: "Macmini8,1", boardID: "J174AP", chipName: "Apple M1"),
+        Preset(id: "pro14m5p", title: "Pro 14\" M5 Pro", productName: "MacBook Pro 14-inch", modelID: "Mac17,13", boardID: "J714sAP", chipName: "Apple M5 Pro"),
         Preset(id: "studio", title: "Mac Studio", productName: "Mac Studio", modelID: "Mac13,1", boardID: "J375cAP", chipName: "Apple M1 Max"),
         Preset(id: "mini", title: "Mac mini", productName: "Mac mini", modelID: "Macmini9,1", boardID: "J274AP", chipName: "Apple M1"),
         Preset(id: "imac24", title: "iMac 24\"", productName: "iMac", modelID: "iMac21,1", boardID: "J456AP", chipName: "Apple M1")
@@ -25,6 +27,7 @@ enum MacHardwareIdentity {
     private static let appleChars = Array("0123456789ABCDEFGHJKLMNPQRSTUVWXYZ")
     private static let serialPrefixes = ["C02", "FVF", "G8W", "H0Y", "W80", "Y02"]
     private static let appleOUIs: [[UInt8]] = [
+        [0x00, 0x16, 0xCB],
         [0x3C, 0x22, 0xFB],
         [0xA4, 0x83, 0xE7],
         [0xF0, 0x18, 0x98],
@@ -46,13 +49,65 @@ enum MacHardwareIdentity {
         appleChars.firstIndex(of: character)
     }
 
+    /// Classic OpenCore macserial board-date prefix for 12-char Macmini8,1 serials (C07...JYVX).
+    private static func classicBoardPrefix(for serial: String) -> String? {
+        let chars = Array(serial.uppercased())
+        let years = Array("CDFGHJKLMNPQRSTVWXYZ")
+        guard chars.count == 12,
+              chars.starts(with: Array("C07")),
+              let yearIndex = years.firstIndex(of: chars[3]),
+              "CDFGHJKLWXYZ".contains(chars[3]) else { return nil }
+        let half = yearIndex % 2 == 0 ? "123456789CDFGHJKLMNPQRTVWX" : "123456789CDFGHJKLMNPQRTVWXY"
+        guard half.contains(chars[4]),
+              let weekIndex = Array("123456789CDFGHJKLMNPQRSTVWXYZ").firstIndex(of: chars[4]) else { return nil }
+        var year = yearIndex / 2
+        var week = weekIndex + (yearIndex % 2 == 0 ? 0 : 27)
+        if week == 0 { week = 53; year = (year + 9) % 10 }
+        return "C07\(year)\(String(format: "%02d", week))"
+    }
+
+    static func generateClassicIdentity() -> (serial: String, mlb: String, mac: String) {
+        let years = Array("CDFGHJKLMNPQRSTVWXYZ")
+        let weeks = Array("0123456789CDFGHJKLMNPQRTVWX123456789CDFGHJKLMNPQRTVWXY")
+        let year = Int.random(in: 2018...2023)
+        let week = Int.random(in: 1...52)
+        let base = year >= 2020 ? 2020 : 2010
+        let yearCode = years[(year - base) * 2 + (week >= 27 ? 1 : 0)]
+        let productionLine = Int.random(in: 0...3399)
+        let copy = productionLine > 1155 ? (productionLine - 1155 + 67) / 68 : 0
+        let remainder = productionLine - copy * 68
+        let line = String([appleChars[copy], appleChars[remainder / 34], appleChars[remainder % 34]])
+        let serial = "C07\(yearCode)\(weeks[week])\(line)JYVX"
+        let mlb = generateClassicMLB(for: serial)
+        let b3 = UInt8.random(in: 0x01...0xFE)
+        let b4 = UInt8.random(in: 0x01...0xFE)
+        let b5 = UInt8.random(in: 0x01...0xF8)
+        let mac = String(format: "00:16:CB:%02X:%02X:%02X", b3, b4, b5)
+        return (serial, mlb, mac)
+    }
+
+    private static func generateClassicMLB(for serial: String) -> String {
+        let prefix = classicBoardPrefix(for: serial) ?? "C07120"
+        let parts = ["200", "600", "403", "404", "405", "303", "108", "207", "609", "501", "306", "102", "701", "301", "101", "300", "130", "100", "270", "310", "902", "104", "401", "500", "700", "802"]
+        let mids = ["GU", "4N", "J9", "QX", "OP", "CD"]
+        let tails = ["1H", "1M", "AD", "1F", "A8", "UE", "JA", "JC", "8C", "CB", "FB"]
+        for _ in 0..<256 {
+            let candidate = prefix + (parts.randomElement() ?? "200") + (mids.randomElement() ?? "GU")
+                + "KXPG" + (tails.randomElement() ?? "1H")
+            if isValidMLB(candidate, serial: serial) { return candidate }
+        }
+        let base16 = prefix + "200GUKXPG1"
+        return base16 + String(mlbCheckCharacter(base16))
+    }
+
     static func isValidMLB(_ value: String, serial: String? = nil) -> Bool {
         let mlb = value.uppercased()
         guard mlb.count == 17,
               mlb.allSatisfy({ appleValue($0) != nil }) else { return false }
         if let serial {
             let cleanSerial = serial.uppercased().filter { appleValue($0) != nil }
-            if cleanSerial.count >= 5 && !mlb.hasPrefix(String(cleanSerial.prefix(5))) {
+            let prefixLen = cleanSerial.count == 12 ? 3 : 5
+            if cleanSerial.count >= prefixLen && !mlb.hasPrefix(String(cleanSerial.prefix(prefixLen))) {
                 return false
             }
         }
@@ -74,6 +129,9 @@ enum MacHardwareIdentity {
 
     static func generateMLB(serial: String = "", boardID: String = defaultBoardID) -> String {
         let cleanSerial = serial.uppercased().filter { appleValue($0) != nil }
+        if cleanSerial.count == 12 && classicBoardPrefix(for: cleanSerial) != nil {
+            return generateClassicMLB(for: cleanSerial)
+        }
         let head5 = cleanSerial.count >= 5
             ? String(cleanSerial.prefix(5))
             : ((serialPrefixes.randomElement() ?? "C02") + "FE")
@@ -144,8 +202,10 @@ struct VirtualMac: Identifiable, Codable, Hashable {
     var hardwareSerial: String?
     var hardwareMLB: String?
     var hardwareMacAddress: String?
+    var amfiBypass: Bool?
 
     var isExternal: Bool { externalFolderBookmark != nil }
+    var effectiveAmfiBypass: Bool { amfiBypass ?? false }
     var adaptsToHost: Bool { autoAdaptToHost ?? isExternal }
     var effectiveRAMMB: Int { adaptsToHost ? Device.adaptiveGuestRAMMB : ramMB }
     var diskGB: Int { max(1, Int(diskBytes >> 30)) }
@@ -178,7 +238,7 @@ struct VirtualMac: Identifiable, Codable, Hashable {
 
     var resolvedBoardID: String {
         let trimmed = hardwareBoardID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmed.isEmpty ? MacHardwareIdentity.defaultBoardID : String(trimmed.prefix(16))
+        return trimmed.isEmpty ? MacHardwareIdentity.defaultBoardID : String(trimmed.prefix(15))
     }
 
     var resolvedChipName: String {
@@ -234,7 +294,16 @@ struct VirtualMac: Identifiable, Codable, Hashable {
             changed = true
         }
         if hardwareSerial?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
-            hardwareSerial = MacHardwareIdentity.generateSerial()
+            if resolvedModelID == MacHardwareIdentity.classicModelID {
+                let classic = MacHardwareIdentity.generateClassicIdentity()
+                hardwareSerial = classic.serial
+                hardwareMLB = classic.mlb
+                if MacHardwareIdentity.normalizeMacAddress(hardwareMacAddress) == nil {
+                    hardwareMacAddress = classic.mac
+                }
+            } else {
+                hardwareSerial = MacHardwareIdentity.generateSerial()
+            }
             changed = true
         }
         if !MacHardwareIdentity.isValidMLB(hardwareMLB ?? "", serial: resolvedSerial) {
@@ -253,10 +322,17 @@ struct VirtualMac: Identifiable, Codable, Hashable {
         if (hardwareModelID ?? "").isEmpty { hardwareModelID = MacHardwareIdentity.defaultModelID }
         if (hardwareBoardID ?? "").isEmpty { hardwareBoardID = MacHardwareIdentity.defaultBoardID }
         if (hardwareChipName ?? "").isEmpty { hardwareChipName = MacHardwareIdentity.defaultChipName }
-        let newSerial = MacHardwareIdentity.generateSerial()
-        hardwareSerial = newSerial
-        hardwareMLB = MacHardwareIdentity.generateMLB(serial: newSerial, boardID: resolvedBoardID)
-        hardwareMacAddress = MacHardwareIdentity.generateMacAddress()
+        if resolvedModelID == MacHardwareIdentity.classicModelID {
+            let classic = MacHardwareIdentity.generateClassicIdentity()
+            hardwareSerial = classic.serial
+            hardwareMLB = classic.mlb
+            hardwareMacAddress = classic.mac
+        } else {
+            let newSerial = MacHardwareIdentity.generateSerial()
+            hardwareSerial = newSerial
+            hardwareMLB = MacHardwareIdentity.generateMLB(serial: newSerial, boardID: resolvedBoardID)
+            hardwareMacAddress = MacHardwareIdentity.generateMacAddress()
+        }
         if resetECID {
             ecid = MacHardwareIdentity.generateECID()
         }

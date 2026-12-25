@@ -21,12 +21,13 @@ typedef struct HvVmConfig {
     int no_net, no_sound;
     int installer;            /* boot the ROM in DFU mode with the USB device port (installing macOS) */
     int resuming;             /* restoring a saved RAM snapshot (skip boot-time dt_fixup scan) */
+    int amfi_bypass;          /* opt-in amfi_get_out_of_my_way=1 boot-arg for GPS simulation (off by default) */
     /* What the guest says it is (NULL: the vmapple defaults). serial, model and
-       soc_name go through the config region; product_name, model_id and mlb are
-       fixed up in the device tree while iBoot runs, which hardcodes them (dt_fixup.c).
-       model_id changes hw.model: experimental. Not applied to installer boots. */
+       soc_name go through the config region; product_name, model_id, board_id and
+       mlb are fixed up in the device tree while iBoot runs (dt_fixup.c).
+       Not applied to installer boots. */
     const char *serial, *model, *soc_name;
-    const char *product_name, *model_id, *mlb;
+    const char *product_name, *model_id, *board_id, *mlb;
     uint8_t mac_en0[6];
     int has_mac_en0;
     /* JIT memory the host already has (iOS: granted by a debugger), or NULL to map it here. */

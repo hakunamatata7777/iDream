@@ -256,27 +256,34 @@ struct MacSettingsView: View {
 
                 DeskHeading(L10n.text("Mac Hardware Identity"))
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 8) {
-                        ForEach(MacHardwareIdentity.presets) { preset in
-                            let selected = mac.resolvedModelID == preset.modelID && mac.resolvedProductName == preset.productName
-                            Button(preset.title) {
-                                mac.hardwareProductName = preset.productName
-                                mac.hardwareModelID = preset.modelID
-                                mac.hardwareBoardID = preset.boardID
-                                mac.hardwareChipName = preset.chipName
-                                if (mac.hardwareSerial ?? "").isEmpty || (mac.hardwareMLB ?? "").isEmpty || (mac.hardwareMacAddress ?? "").isEmpty {
-                                    mac.regenerateHardwareIdentity(resetECID: false)
-                                } else {
-                                    mac.hardwareMLB = MacHardwareIdentity.generateMLB(serial: mac.resolvedSerial, boardID: preset.boardID)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(MacHardwareIdentity.presets) { preset in
+                                let selected = mac.resolvedModelID == preset.modelID && mac.resolvedProductName == preset.productName
+                                Button(preset.title) {
+                                    let oldSerialCount = (mac.hardwareSerial ?? "").count
+                                    mac.hardwareProductName = preset.productName
+                                    mac.hardwareModelID = preset.modelID
+                                    mac.hardwareBoardID = preset.boardID
+                                    mac.hardwareChipName = preset.chipName
+                                    if preset.modelID == MacHardwareIdentity.classicModelID ||
+                                        oldSerialCount == 12 ||
+                                        (mac.hardwareSerial ?? "").isEmpty ||
+                                        (mac.hardwareMLB ?? "").isEmpty ||
+                                        (mac.hardwareMacAddress ?? "").isEmpty {
+                                        mac.regenerateHardwareIdentity(resetECID: false)
+                                    } else {
+                                        mac.hardwareMLB = MacHardwareIdentity.generateMLB(serial: mac.resolvedSerial, boardID: preset.boardID)
+                                    }
+                                    save()
                                 }
-                                save()
+                                .font(.system(size: 13, weight: .semibold))
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .background(selected ? Desk.accent : Desk.raised.opacity(0.6), in: Capsule())
+                                .foregroundStyle(selected ? Color.white : Desk.text)
+                                .disabled(hardwareLocked)
                             }
-                            .font(.system(size: 13, weight: .semibold))
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6)
-                            .background(selected ? Desk.accent : Desk.raised.opacity(0.6), in: Capsule())
-                            .foregroundStyle(selected ? Color.white : Desk.text)
-                            .disabled(hardwareLocked)
                         }
                     }
 
@@ -302,7 +309,7 @@ struct MacSettingsView: View {
                             title: L10n.text("Board ID"),
                             text: Binding(
                                 get: { mac.hardwareBoardID ?? MacHardwareIdentity.defaultBoardID },
-                                set: { mac.hardwareBoardID = String($0.prefix(16)); save() }
+                                set: { mac.hardwareBoardID = String($0.prefix(15)); save() }
                             ),
                             monospaced: true
                         )
@@ -358,6 +365,22 @@ struct MacSettingsView: View {
 
                     divider.padding(.vertical, 2)
 
+                    Toggle(
+                        L10n.text("AMFI Bypass (GPS Location Simulation)"),
+                        isOn: Binding(
+                            get: { mac.effectiveAmfiBypass },
+                            set: { mac.amfiBypass = $0; save() }
+                        )
+                    )
+                    .font(.system(size: 15))
+                    .disabled(hardwareLocked)
+
+                    Text(L10n.text("Keep OFF for best Apple Account, SSO, and iCloud compatibility. Enable only if you need GPS location simulation in henge-agent. Applies on next cold boot."))
+                        .font(.system(size: 12))
+                        .foregroundStyle(Desk.dim)
+
+                    divider.padding(.vertical, 2)
+
                     Button {
                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                         mac.regenerateHardwareIdentity(resetECID: false)
@@ -379,7 +402,7 @@ struct MacSettingsView: View {
                             .foregroundStyle(Desk.dim)
                     }
 
-                    Text(L10n.text("Generates persistent Apple Silicon hardware identifiers (Model Name max 23 chars) and replaces virtual MAC addresses. ECID stays locked to your installed auxiliary storage so macOS continues booting normally."))
+                    Text(L10n.text("Generates persistent Apple hardware identifiers (Model Name max 23 chars) and replaces virtual MAC addresses. \"iCloud Classic\" uses OpenCore macserial Macmini8,1 rules validated for Apple Account and iCloud. ECID stays locked to your auxiliary storage."))
                         .font(.system(size: 13))
                         .foregroundStyle(Desk.dim)
                 }

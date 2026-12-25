@@ -290,23 +290,25 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
     HvPlatformId id;
     hv_platform_from_ecid(&id, c->ecid, mac, c->serial);
     if (c->model && *c->model) hv_platform_model(&id, c->model);
+    if (c->board_id && *c->board_id)
+        snprintf(id.board_id, sizeof id.board_id, "%s", c->board_id);
     if (c->product_name && *c->product_name)
         snprintf(id.product_name, sizeof id.product_name, "%s", c->product_name);
     if (c->soc_name && *c->soc_name)
         snprintf(id.soc_name, sizeof id.soc_name, "%s", c->soc_name);
-    if (c->mlb && hv_platform_mlb_valid(c->mlb) && strncmp(c->mlb, id.serial, 5) == 0)
+    if (c->mlb && hv_platform_mlb_matches_serial(c->mlb, id.serial))
         snprintf(id.mlb, sizeof id.mlb, "%s", c->mlb);
     HvCfgParams cfg = {.nr_cpus = (uint32_t)ncpus, .ecid = c->ecid, .seed = c->seed,
                        .serial = id.serial, .model = id.model, .soc_name = id.soc_name, .mlb = id.mlb};
+    /* Always populate distinct, stable en0/en1/wifi0/bt0 MACs from the resolved Apple OUI
+       address: macOS legacy NAC signing reads the DeviceTree Wi-Fi MAC even over Ethernet. */
     memcpy(cfg.mac_en0, mac, 6);
-    if (c->has_mac_en0) {
-        memcpy(cfg.mac_en1, mac, 6);
-        cfg.mac_en1[5] = (uint8_t)(mac[5] + 1);
-        memcpy(cfg.mac_wifi0, mac, 6);
-        cfg.mac_wifi0[5] = (uint8_t)(mac[5] + 2);
-        memcpy(cfg.mac_bt0, mac, 6);
-        cfg.mac_bt0[5] = (uint8_t)(mac[5] + 3);
-    }
+    memcpy(cfg.mac_en1, mac, 6);
+    cfg.mac_en1[5] = (uint8_t)(mac[5] + 1);
+    memcpy(cfg.mac_wifi0, mac, 6);
+    cfg.mac_wifi0[5] = (uint8_t)(mac[5] + 2);
+    memcpy(cfg.mac_bt0, mac, 6);
+    cfg.mac_bt0[5] = (uint8_t)(mac[5] + 3);
     if (c->installer) cfg.run_installer1 = cfg.run_installer2 = 1;
     if (getenv("HV_RUN_INSTALLER")) { /* experiment: "a,b" for the two installer words */
         unsigned a = 0, b2 = 0;
@@ -319,6 +321,7 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
     hv_vmapple_reset_cpu(&board);
     hv_legacy_vmm_configure(&m);
     hv_dt_fixup_set_identity((c->installer || c->resuming) ? NULL : &id);
+    hv_dt_fixup_set_amfi_bypass((c->installer || c->resuming) ? 0 : c->amfi_bypass);
     dt_fixup_on = !c->installer && !c->resuming && hv_dt_fixup_start(board.ram, board.ram_size, VMAPPLE_MEM,
                                                                      c->product_name && *c->product_name ? c->product_name : id.product_name,
                                                                      c->model_id && *c->model_id ? c->model_id : id.model);
@@ -357,10 +360,9 @@ void hv_vm_destroy(void) {
     hv_net_detach();
     net_on = 0;
     hv_audio_detach();
-    if (dt_fixup_on) {
-        hv_dt_fixup_stop();
-        dt_fixup_on = 0;
-    }
+    /* Join any running device-tree scan thread unconditionally before guest RAM is freed. */
+    hv_dt_fixup_join();
+    dt_fixup_on = 0;
     hv_vmapple_destroy(&board);
     hv_disk_close(&disk);
     hv_disk_close(&aux);
@@ -605,6 +607,9 @@ int hv_vm_continue(void) {
         pthread_join(primary_thread, NULL);
         primary_started = 0;
     }
+    struct timespec now_ts;
+    clock_gettime(CLOCK_REALTIME, &now_ts);
+    int64_t paused_ns = (int64_t)now_ts.tv_sec * 1000000000LL + now_ts.tv_nsec - paused_wall_ns;
     m.cntvoff = hv_counter() - hv_vm_resume_counter(paused_counter, paused_wall_ns);
     for (int i = 0; i < ncpus; i++) {
         cpus[i].cntvoff = m.cntvoff;
@@ -618,7 +623,9 @@ int hv_vm_continue(void) {
     }
     atomic_store(&input_stopping, 0);
     set_pause_state(0);
-    return hv_vm_start(cpu0_ours, exit_cb);
+    int r = hv_vm_start(cpu0_ours, exit_cb);
+    if (r == 0 && paused_ns > 5LL * 1000000000LL) hv_vm_link_flap();
+    return r;
 }
 
 static void *cpu0_thread(void *unused) {

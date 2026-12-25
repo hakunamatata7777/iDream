@@ -59,13 +59,19 @@ int hv_legacy_vmm_process_at(const uint8_t *proc, size_t size, size_t off, const
         "AppleIDSettings", "AKFollowUpExtension", "AAUIFollowUpExtension",
         "AAUIFollowUpExtension_macOS", "iCloudNotificationAgent", "AppSSODaemon",
         "AuthenticationServicesAgent", "identityservicesd", "apsd",
+        "followupd", "akauthorizationd", "AppleIDAuthAgent", "AuthKit",
+        "com.apple.iCloudHelper", "Setup Assistant",
         /* Purchase and device-activation helpers also choose an identity route. */
-        "App Store", "appstoreagent", "storekitd", "storedownloadd", "storeassetd",
+        "App Store", "AppStore", "appstoreagent", "appstored", "asd", "amsd",
+        "storekitd", "storedownloadd", "storeassetd", "storeinappd", "storelegacy",
         "storeuid", "commerce", "commerced", "amsengagementd",
+        "Music", "TV", "Podcasts", "Books", "itunescloudd",
         "mobileactivationd", "fairplaydeviceidentityd", "fpsd", "fairplayd",
         "Messages", "FaceTime", "imagent", "IMDPersistenceAgent", "imtransferagent",
         /* Cloud data, Find My, and encrypted-account services. */
-        "cloudd", "bird", "CloudKeychainProxy", "TrustedPeersHelper", "securityd",
+        "cloudd", "bird", "fileproviderd", "ckdiscretionaryd", "cloudpaird",
+        "CloudKeychainProxy", "TrustedPeersHelper", "securityd",
+        "EscrowSecurityAlert", "ProtectedCloudKeySyncing",
         "cdpd", "secd", "Passwords", "com.apple.sbd", "dataaccessd",
         "FindMy", "findmydeviced", "fmfd", "searchpartyd", "locationd", "CoreLocationAgent", "findmylocateagent", "findmybeaconingd", "geod",
         "contactsd", "remindd", "CalendarAgent", "Notes", "cloudphotod", "photolibraryd"};
