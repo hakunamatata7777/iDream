@@ -41,5 +41,8 @@ size_t hv_legacy_vmm_find_offset(const uint8_t *proc, size_t size);
 int hv_legacy_vmm_handle(HvCpu *cpu, uint64_t pc);
 /* Installs the hook on a machine, before its CPUs start. */
 void hv_legacy_vmm_configure(struct HvMachine *machine);
+/* Installs the hook plus deterministic early-kernel DeviceTree patching for strict iCloud mode:
+   writes ONLY root `mlb-serial-number` and root `model`, preserving `compatible` and `system-id`. */
+void hv_legacy_vmm_configure_boot(struct HvMachine *machine, const char *mlb, const char *model);
 
 #endif

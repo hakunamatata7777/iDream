@@ -55,6 +55,7 @@ static int wake_pipe[2] = {-1, -1};
 static pthread_t network_thread;
 static int thread_started, queues_initialized;
 static _Atomic int stopping;
+static pthread_mutex_t net_lifecycle_mu = PTHREAD_MUTEX_INITIALIZER;
 static Timer timers[MAX_TIMERS];
 static struct pollfd pfds[MAX_POLL];
 static int npfd;
@@ -300,7 +301,7 @@ static int mdns_intercept_tx(const uint8_t *frame, uint32_t len) {
 }
 
 void hv_net_inject_mdns_ipv4(const uint8_t *payload, uint32_t len, uint32_t src_ip_be, uint16_t src_port) {
-    if (!machine || !net || !payload || len == 0 || len > 1450) return;
+    if (atomic_load(&stopping) || !payload || len == 0 || len > 1450) return;
     uint32_t ip_total = 20 + 8 + len;
     uint32_t frame_len = 14 + ip_total;
     uint8_t frame[1514];
@@ -314,7 +315,7 @@ void hv_net_inject_mdns_ipv4(const uint8_t *payload, uint32_t len, uint32_t src_
     ip[0] = 0x45;
     ip[2] = (uint8_t)(ip_total >> 8);
     ip[3] = (uint8_t)(ip_total & 0xFF);
-    uint16_t id = mdns_ip_id++;
+    uint16_t id = __atomic_fetch_add(&mdns_ip_id, 1, __ATOMIC_RELAXED);
     ip[4] = (uint8_t)(id >> 8);
     ip[5] = (uint8_t)(id & 0xFF);
     ip[8] = 255;
@@ -344,7 +345,11 @@ void hv_net_inject_mdns_ipv4(const uint8_t *payload, uint32_t len, uint32_t src_
     if (ucsum == 0) ucsum = 0xFFFF;
     udp[6] = (uint8_t)(ucsum >> 8);
     udp[7] = (uint8_t)(ucsum & 0xFF);
-    if (push(&to_guest, frame, frame_len)) hv_machine_wake(machine);
+    pthread_mutex_lock(&net_lifecycle_mu);
+    if (!atomic_load(&stopping) && machine && net && queues_initialized) {
+        if (push(&to_guest, frame, frame_len)) hv_machine_wake(machine);
+    }
+    pthread_mutex_unlock(&net_lifecycle_mu);
 }
 
 /* CPU thread: the guest sent a frame. */
@@ -437,6 +442,7 @@ void hv_net_detach(void) {
     if (net) net->transmit = NULL;
     if (slirp) slirp_cleanup(slirp);
     slirp = NULL;
+    pthread_mutex_lock(&net_lifecycle_mu);
     if (queues_initialized) {
         Queue *queues[] = {&to_guest, &to_host};
         for (int i = 0; i < 2; i++) {
@@ -447,11 +453,12 @@ void hv_net_detach(void) {
         }
         queues_initialized = 0;
     }
+    net = NULL;
+    machine = NULL;
+    pthread_mutex_unlock(&net_lifecycle_mu);
     for (int i = 0; i < 2; i++) {
         if (wake_pipe[i] >= 0) close(wake_pipe[i]);
         wake_pipe[i] = -1;
     }
     memset(timers, 0, sizeof timers);
-    net = NULL;
-    machine = NULL;
 }

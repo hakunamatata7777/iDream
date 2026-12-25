@@ -56,10 +56,16 @@ int hv_legacy_vmm_process_at(const uint8_t *proc, size_t size, size_t off, const
        Bluetooth, kernel and software-update callers keep the virtual machine's own answer. */
     static const char *const names[] = {"sysctl", "henge-adi-probe", "akd", "adid",
         "accountsd", "appleaccountd", "amsaccountsd", "storeaccountd", "System Settings",
-        "AppleIDSettings", "AKFollowUpExtension", "AAUIFollowUpExtension",
+        "AppleIDSettings", "AppleAccountSettings", "iCloudSettings", "AccountsSettings",
+        "InternetAccounts", "InternetAccountsSettings", "CloudSettings", "cloudsettingsd",
+        "AKFollowUpExtension", "AAUIFollowUpExtension",
         "AAUIFollowUpExtension_macOS", "iCloudNotificationAgent", "AppSSODaemon",
         "AuthenticationServicesAgent", "identityservicesd", "apsd",
-        "followupd", "akauthorizationd", "AppleIDAuthAgent", "AuthKit",
+        "followupd", "akauthorizationd", "AppleIDAuthAgent", "AuthKit", "AuthKitUI",
+        "AKAuthorizationRemoteViewService", "AccountAuthenticationDialog",
+        "AccountProfileRemoteViewService", "CoreServicesUIAgent",
+        "AOSHeartbeat", "AOSPushRelay", "aosnotifyd", "com.apple.AOSKit.AOSMigrate",
+        "com.apple.AccountPolicyHelper", "familycircled",
         "com.apple.iCloudHelper", "Setup Assistant",
         /* Purchase and device-activation helpers also choose an identity route. */
         "App Store", "AppStore", "appstoreagent", "appstored", "asd", "amsd",
@@ -73,7 +79,10 @@ int hv_legacy_vmm_process_at(const uint8_t *proc, size_t size, size_t off, const
         "CloudKeychainProxy", "TrustedPeersHelper", "securityd",
         "EscrowSecurityAlert", "ProtectedCloudKeySyncing",
         "cdpd", "secd", "Passwords", "com.apple.sbd", "dataaccessd",
-        "FindMy", "findmydeviced", "fmfd", "searchpartyd", "locationd", "CoreLocationAgent", "findmylocateagent", "findmybeaconingd", "geod",
+        "FindMy", "findmydeviced", "fmfd", "fmflocatord", "findmydevice-user-agent",
+        "searchpartyd", "locationd", "CoreLocationAgent", "findmylocateagent", "findmybeaconingd", "geod",
+        "Safari", "SafariBookmarksSyncAgent", "Mail", "icloudmailagent",
+        "com.apple.CloudPhotosConfiguration",
         "contactsd", "remindd", "CalendarAgent", "Notes", "cloudphotod", "photolibraryd"};
     if (name) *name = NULL;
     char process[33];

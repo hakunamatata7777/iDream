@@ -94,6 +94,7 @@ int henge_vm_camera_push(const uint8_t *jpeg, uint32_t len);
 
 /* The size macOS is told its screen is. Before henge_vm_boot. */
 void henge_vm_set_display(uint32_t width, uint32_t height);
+void henge_vm_display_size(uint32_t *width, uint32_t *height);
 /* What the guest's About This Mac says, for the next boot (NULL leaves the vmapple
    identity): the chip's name, the product name, and — experimental — the model
    identifier (hw.model). The chip goes through the config region; the other two
@@ -102,6 +103,7 @@ void henge_vm_set_identity(const char *soc_name, const char *product_name, const
 void henge_vm_set_hardware_identity(const char *soc_name, const char *product_name, const char *model_id,
                                     const char *board_id, const char *serial, const char *mac_en0,
                                     const char *mlb);
+void henge_vm_set_strict_icloud(int enabled);
 void henge_vm_set_amfi_bypass(int enabled);
 void henge_vm_set_recovery(int enabled);
 /* The panel's physical size; 0, 0 for the default (a ~122 ppi, 1x screen). Before boot. */

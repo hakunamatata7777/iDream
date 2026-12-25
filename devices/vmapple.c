@@ -382,6 +382,9 @@ int hv_vmapple_load_rom(HvVmapple *b, const char *path) {
 }
 
 void hv_vmapple_reset_cpu(HvVmapple *b) {
+    __atomic_store_n(&b->m->compat_pc, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&b->m->compat_proc_comm, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&b->m->compat_boot_done, 0, __ATOMIC_RELEASE);
     b->m->cntvoff = hv_counter();
     for (int i = 0; i < b->ncpus; i++) {
         HvCpu *c = &b->cpu[i];

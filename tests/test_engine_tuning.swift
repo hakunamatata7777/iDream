@@ -35,6 +35,8 @@ struct EngineTuningTests {
         expect(environment("HV_RAM_TEST_SENTINEL") == "over-physical-memory",
                "Metadata settings preserve unrelated environment entries")
         expect(environment("HV_HZ") == "60", "Unchanged refresh defaults")
+        expect(environment("HV_FLUSH") == "2", "Default disk flush uses F_BARRIERFSYNC rather than no-op")
+        expect(environment("HV_WFI_SPIN") == "0", "Idle vCPUs sleep immediately when WFI spin is off")
         expect(environment("HV_STATS") == "0", "Interactive sessions do not profile hot CPU paths by default")
         expect(environment("HV_SYNC_WAIT") == "2", "Only hot sessions park long acknowledgements by default")
         expect(environment("HV_QOS") == "init", "Guest CPUs start below interactive priority by default")

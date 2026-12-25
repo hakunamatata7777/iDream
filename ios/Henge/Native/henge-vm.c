@@ -45,7 +45,12 @@ static char identity_board[32], identity_serial[32], identity_mlb[32];
 static uint8_t identity_mac[6];
 static int identity_has_mac;
 static int amfi_bypass_enabled;
+static int strict_icloud_enabled;
 static int recovery_boot;
+
+void henge_vm_set_strict_icloud(int enabled) {
+    strict_icloud_enabled = enabled ? 1 : 0;
+}
 
 void henge_vm_set_amfi_bypass(int enabled) {
     amfi_bypass_enabled = enabled ? 1 : 0;
@@ -241,6 +246,7 @@ static int boot_or_resume(const char *rom, const char *disk, const char *aux, ui
     HvVmConfig c = {.rom = rom, .disk = disk, .aux = aux, .ecid = ecid, .seed = seed, .ram_mb = ram_mb, .ncpus = cpus, .log = 1,
                     .resuming = resume != NULL,
                     .amfi_bypass = amfi_bypass_enabled,
+                    .strict_icloud = strict_icloud_enabled,
                     .serial = identity_serial[0] ? identity_serial : NULL,
                     .model = identity_model[0] ? identity_model : NULL,
                     .soc_name = identity_soc[0] ? identity_soc : NULL,
@@ -256,8 +262,8 @@ static int boot_or_resume(const char *rom, const char *disk, const char *aux, ui
     } else {
         unsetenv("HV_CFG_POKE");
     }
-    fprintf(stderr, "henge: booting with %d CPUs, %llu MB RAM, a %zu MB JIT region\n", cpus, (unsigned long long)ram_mb,
-            jit->size >> 20);
+    fprintf(stderr, "henge: booting with %d CPUs, %llu MB RAM, a %zu MB JIT region (strict_icloud=%d)\n", cpus,
+            (unsigned long long)ram_mb, jit->size >> 20, strict_icloud_enabled);
     if (hv_vm_create(&c, err, errlen) != 0) return failed_start();
     if (resume) {
         int restored = hv_snapshot_restore(resume, ident, err, errlen);
@@ -297,8 +303,14 @@ int henge_vm_install(const char *rom, const char *disk, const char *aux, uint64_
         return failed_start();
     }
     HvVmConfig c = {.rom = rom, .disk = disk, .aux = aux, .ecid = ecid, .ram_mb = ram_mb, .ncpus = cpus, .log = 1,
-                    .installer = 1, .no_sound = 1, .jit_rx = jit->rx_addr, .jit_rw = jit->rw_addr, .jit_bytes = jit->size};
-    fprintf(stderr, "henge: installing %s with %d CPUs, %llu MB RAM\n", ipsw, cpus, (unsigned long long)ram_mb);
+                    .installer = 1, .no_sound = 1,
+                    .strict_icloud = strict_icloud_enabled,
+                    .serial = identity_serial[0] ? identity_serial : NULL,
+                    .has_mac_en0 = identity_has_mac,
+                    .jit_rx = jit->rx_addr, .jit_rw = jit->rw_addr, .jit_bytes = jit->size};
+    if (identity_has_mac) memcpy(c.mac_en0, identity_mac, 6);
+    fprintf(stderr, "henge: installing %s with %d CPUs, %llu MB RAM (strict_icloud=%d, serial=%s)\n", ipsw, cpus,
+            (unsigned long long)ram_mb, strict_icloud_enabled, identity_serial[0] ? identity_serial : "ecid-default");
     if (hv_vm_create(&c, err, errlen) != 0) return failed_start();
     install_step = 0;
     install_progress = 0;
@@ -475,6 +487,7 @@ void henge_vm_inject_mdns_ipv4(const uint8_t *payload, uint32_t len, uint32_t sr
 
 
 void henge_vm_set_display(uint32_t width, uint32_t height) { hv_pvg_lite_set_mode(width, height); }
+void henge_vm_display_size(uint32_t *width, uint32_t *height) { hv_pvg_lite_mode(width, height); }
 void henge_vm_set_display_mm(uint32_t width_mm, uint32_t height_mm) { hv_pvg_lite_set_size_mm(width_mm, height_mm); }
 
 void henge_vm_key(uint16_t code, int down) {

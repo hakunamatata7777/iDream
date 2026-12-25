@@ -22,6 +22,7 @@ typedef struct HvVmConfig {
     int installer;            /* boot the ROM in DFU mode with the USB device port (installing macOS) */
     int resuming;             /* restoring a saved RAM snapshot (skip boot-time dt_fixup scan) */
     int amfi_bypass;          /* opt-in amfi_get_out_of_my_way=1 boot-arg for GPS simulation (off by default) */
+    int strict_icloud;        /* verified minimal iCloud mode: stock cfg model/mlb/soc, XOR MACs, root model+MLB only */
     /* What the guest says it is (NULL: the vmapple defaults). serial, model and
        soc_name go through the config region; product_name, model_id, board_id and
        mlb are fixed up in the device tree while iBoot runs (dt_fixup.c).
