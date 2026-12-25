@@ -126,11 +126,11 @@ void hv_platform_from_ecid(HvPlatformId *out, uint64_t ecid, const uint8_t mac[6
        the same alphabet, and nothing here decodes them. */
     uint64_t n = mix(ecid ^ 0x4d4f44454c4e4full); /* "MODELN" */
     out->model_number[0] = 'Z';
-    for (int i = 1; i < 5; i++) {
+    for (int i = 1; i < 11; i++) {
         out->model_number[i] = alphabet[n % (sizeof alphabet - 1)];
         n /= sizeof alphabet - 1;
     }
-    out->model_number[5] = 0;
+    out->model_number[11] = 0;
     /* A version 4 UUID's shape (the version and variant nibbles set) over derived bytes: a guest
        that parses it as a UUID -- every one that prints IOPlatformUUID does -- reads something
        well formed, and the same bytes come back on the next boot. */

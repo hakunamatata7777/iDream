@@ -203,9 +203,11 @@ struct VirtualMac: Identifiable, Codable, Hashable {
     var hardwareMLB: String?
     var hardwareMacAddress: String?
     var amfiBypass: Bool?
+    var strictIcloudMode: Bool?
 
     var isExternal: Bool { externalFolderBookmark != nil }
     var effectiveAmfiBypass: Bool { amfiBypass ?? false }
+    var effectiveStrictIcloudMode: Bool { strictIcloudMode ?? (resolvedModelID == MacHardwareIdentity.classicModelID) }
     var adaptsToHost: Bool { autoAdaptToHost ?? isExternal }
     var effectiveRAMMB: Int { adaptsToHost ? Device.adaptiveGuestRAMMB : ramMB }
     var diskGB: Int { max(1, Int(diskBytes >> 30)) }

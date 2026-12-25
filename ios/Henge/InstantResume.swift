@@ -27,7 +27,8 @@ enum InstantResume {
             + "screen \(mac.screen.width)x\(mac.screen.height) retina \(mac.isRetina) "
             + "host \(Device.modelIdentifier) phys \(ProcessInfo.processInfo.physicalMemory >> 20) "
             + "model \(mac.resolvedModelID) board \(mac.resolvedBoardID) sn \(mac.resolvedSerial) "
-            + "mlb \(mac.resolvedMLB) macaddr \(mac.resolvedMacAddress) amfi \(mac.effectiveAmfiBypass ? 1 : 0)"
+            + "mlb \(mac.resolvedMLB) macaddr \(mac.resolvedMacAddress) amfi \(mac.effectiveAmfiBypass ? 1 : 0) "
+            + "strict \(mac.effectiveStrictIcloudMode ? 1 : 0)"
     }
 
     /// A whole saved Mac for these settings, and when it was saved.

@@ -21,6 +21,7 @@ struct PortableMachineManifest: Codable {
     var hardwareMLB: String?
     var hardwareMacAddress: String?
     var amfiBypass: Bool?
+    var strictIcloudMode: Bool?
 
     var hasValidRAM: Bool { ramMB.map(GuestRAMBudget.isValidPortableRAMMB) ?? true }
 }

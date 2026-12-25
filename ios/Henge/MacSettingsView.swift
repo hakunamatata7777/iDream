@@ -262,11 +262,14 @@ struct MacSettingsView: View {
                                 let selected = mac.resolvedModelID == preset.modelID && mac.resolvedProductName == preset.productName
                                 Button(preset.title) {
                                     let oldSerialCount = (mac.hardwareSerial ?? "").count
+                                    let isClassic = preset.modelID == MacHardwareIdentity.classicModelID
                                     mac.hardwareProductName = preset.productName
                                     mac.hardwareModelID = preset.modelID
                                     mac.hardwareBoardID = preset.boardID
                                     mac.hardwareChipName = preset.chipName
-                                    if preset.modelID == MacHardwareIdentity.classicModelID ||
+                                    mac.strictIcloudMode = isClassic
+                                    if isClassic { mac.amfiBypass = false }
+                                    if isClassic ||
                                         oldSerialCount == 12 ||
                                         (mac.hardwareSerial ?? "").isEmpty ||
                                         (mac.hardwareMLB ?? "").isEmpty ||
@@ -362,6 +365,22 @@ struct MacSettingsView: View {
                             .textSelection(.enabled)
                     }
                     .padding(.top, 2)
+
+                    divider.padding(.vertical, 2)
+
+                    Toggle(
+                        L10n.text("Strict iCloud Mode (Recommended)"),
+                        isOn: Binding(
+                            get: { mac.effectiveStrictIcloudMode },
+                            set: { mac.strictIcloudMode = $0; save() }
+                        )
+                    )
+                    .font(.system(size: 15))
+                    .disabled(hardwareLocked)
+
+                    Text(L10n.text("Uses the verified minimal Macmini8,1 identity (root model + MLB + serial + Apple OUI MAC only) without overwriting compatible, board-id, model-number, or system-id. Required to avoid ICLOUD_UNSUPPORTED_DEVICE on macOS 27.2. Applies on next cold boot."))
+                        .font(.system(size: 12))
+                        .foregroundStyle(Desk.dim)
 
                     divider.padding(.vertical, 2)
 

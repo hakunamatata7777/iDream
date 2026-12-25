@@ -436,10 +436,17 @@ final class Installer: NSObject, ObservableObject {
             seed: 0,
             ramMB: ramMB,
             diskBytes: diskBytes,
-            reportHostIdentity: true,
+            reportHostIdentity: false,
             autoAdaptToHost: false,
-            cpuCount: cpus
+            cpuCount: cpus,
+            hardwareProductName: "Mac mini",
+            hardwareModelID: MacHardwareIdentity.classicModelID,
+            hardwareBoardID: "J174AP",
+            hardwareChipName: "Apple M1",
+            amfiBypass: false,
+            strictIcloudMode: true
         )
+        _ = mac.ensureHardwareIdentity()
         if onExternal {
             guard let bookmark = ExternalInstallStorage.shared.bookmarkData else {
                 throw message("External drive permission was lost. Please reselect the external drive folder.")
@@ -495,7 +502,7 @@ final class Installer: NSObject, ObservableObject {
         guard henge_make_aux(auxDest.path) == 0 else { throw message("Could not create auxiliary storage file auxiliary.bin.") }
         Machines.writePortableManifest(for: mac, in: dir)
         mac.diskBytes = diskBytes
-        HengeLog.log("install", "new machine \(name): ECID \(ecid), \(safeDiskGB) GB disk (\(onExternal ? "external" : "internal"))")
+        HengeLog.log("install", "new machine \(name): ECID \(ecid), SN \(mac.resolvedSerial), MAC \(mac.resolvedMacAddress), \(safeDiskGB) GB disk (\(onExternal ? "external" : "internal"))")
         prepared = true
         return mac
     }
@@ -538,6 +545,17 @@ final class Installer: NSObject, ObservableObject {
                                                                     validating: workDriveTarget)
             }
         }
+        henge_vm_set_hardware_identity(
+            mac.resolvedChipName,
+            mac.resolvedProductName,
+            mac.resolvedModelID,
+            mac.resolvedBoardID,
+            mac.resolvedSerial,
+            mac.resolvedMacAddress,
+            mac.resolvedMLB
+        )
+        henge_vm_set_strict_icloud(mac.effectiveStrictIcloudMode ? 1 : 0)
+        henge_vm_set_amfi_bypass(0)
         var buffer = [CChar](repeating: 0, count: 256)
         let rc = henge_vm_install(mac.rom.path, mac.disk.path, mac.aux.path, mac.ecid, ipsw.path, work.path, ram, Int32(cpus),
                                   &buffer, buffer.count)

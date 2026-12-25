@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "legacy_dtree.h"
 #include "machine.h"
 #include "mmu.h"
 
@@ -14,14 +15,13 @@
    it too and must keep the true answer, so the replacement is made only for the process names in
    legacy_vmm_policy.c, inside this one instruction.
 
-   Two facts come from the guest itself, not from a table of kernels, so the answer survives a macOS
-   update: the handler is recognised by its 26-instruction shape and by the "vmm-present" string its
-   own ADRP/ADD pair names, and the caller by the process name fields found in its proc_t (the offset
-   of those fields moves between releases, so it is scanned for once and remembered).
+   Known Apple restore kernels lock in their measured proc_t command_t offset immediately at match
+   time; any newer kernel (e.g. macOS 27.3+) discovers the offset dynamically from the first routed
+   caller, so one build stays exact on pinned builds and forward-compatible across macOS upgrades.
 
    Nothing is patched on disk, in the kernel's files, in SIP, in the boot policy or in any Apple
-   private flag: the guest's memory is not written either. The translator emits a helper at that one
-   instruction, and the helper puts back the instruction's own result or the policy's 0. */
+   private flag. The translator emits a helper at that one instruction, and the helper puts back
+   the instruction's own result or the policy's 0. */
 
 static int read_virtual(HvCpu *c, uint64_t va, void *out, size_t n, int el) {
     for (size_t i = 0; i < n;) {
@@ -53,6 +53,37 @@ static size_t read_kernel_up_to(HvCpu *c, uint64_t va, void *out, size_t n) {
         i += part;
     }
     return i;
+}
+
+typedef struct {
+    const char *release, *version;
+    uint64_t version_delta;
+    uint32_t proc_comm;
+} LegacyKernel;
+
+/* Measured from Apple's vma2 restore kernels (liukaixiang817/Henge 7fbc865). */
+static const LegacyKernel pinned_kernels[] = {
+    {"macOS 15.6.1 (24G90)",
+     "Darwin Kernel Version 24.6.0: Mon Jul 14 11:30:18 PDT 2025; root:xnu-11417.140.69~1/RELEASE_ARM64_VMAPPLE",
+     0x138e9c3, 0x5cc},
+    {"macOS 26.6.2 (25G83)",
+     "Darwin Kernel Version 25.6.0: Fri Jul 31 19:16:43 PDT 2026; root:xnu-12377.161.14~5/RELEASE_ARM64_VMAPPLE",
+     0x325715f, 0x5cc},
+    {"macOS 27.2 (26B123)",
+     "Darwin Kernel Version 27.2.0: Wed Oct 14 23:44:09 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_VMAPPLE",
+     0x354895f, 0x5bc},
+};
+
+static const LegacyKernel *verified_kernel(HvCpu *c, uint64_t va) {
+    char observed[128];
+    for (size_t i = 0; i < sizeof pinned_kernels / sizeof *pinned_kernels; i++) {
+        const LegacyKernel *k = &pinned_kernels[i];
+        size_t n = strlen(k->version) + 1;
+        if (va >= k->version_delta && n <= sizeof observed &&
+            read_kernel(c, va - k->version_delta, observed, n) && !memcmp(observed, k->version, n))
+            return k;
+    }
+    return NULL;
 }
 
 /* One line per process the policy answers for, so a field log shows what it reached. */
@@ -96,7 +127,7 @@ static void legacy_apply(HvCpu *c) {
            and keep the offset for every later call. */
         size_t found = hv_legacy_vmm_find_offset(fields, got);
         if (found) {
-            __atomic_store_n(&c->m->compat_proc_comm, found, __ATOMIC_RELEASE);
+            __atomic_store_n(&c->m->compat_proc_comm, (uint32_t)found, __ATOMIC_RELEASE);
             result = 0;
             char caller[33];
             if (hv_legacy_vmm_process_name_at(fields, got, found, caller)) log_scope(caller, result);
@@ -145,17 +176,100 @@ int hv_legacy_vmm_handle(HvCpu *cpu, uint64_t pc) {
     int strict = read_kernel(cpu, va, code, sizeof code) && hv_legacy_vmm_match(code, sizeof code) &&
                  names_vmm_present(cpu, code, 28, va);
     if (!strict && !relaxed_handler(cpu, va)) return 0;
-    if (__atomic_exchange_n(&m->compat_pc, pc, __ATOMIC_ACQ_REL) != pc)
-        fprintf(stderr, "hengevm: account compatibility: the verified VMM answer is in use (handler at %llx)\n",
-                (unsigned long long)pc);
+    const LegacyKernel *pinned = strict ? verified_kernel(cpu, va) : NULL;
+    if (pinned)
+        __atomic_store_n(&m->compat_proc_comm, pinned->proc_comm, __ATOMIC_RELEASE);
+    if (__atomic_exchange_n(&m->compat_pc, pc, __ATOMIC_ACQ_REL) != pc) {
+        if (pinned)
+            fprintf(stderr, "hengevm: account compatibility: verified VMM handler active for %s (comm +0x%x, pc %llx)\n",
+                    pinned->release, pinned->proc_comm, (unsigned long long)pc);
+        else
+            fprintf(stderr, "hengevm: account compatibility: verified VMM handler active (dynamic proc scan, pc %llx)\n",
+                    (unsigned long long)pc);
+    }
     return 1;
 }
 
+static char boot_mlb[18];
+static char boot_model[32];
+
+static int boot_tree(HvRam *r, const uint8_t *args, uint8_t **tree, size_t *size) {
+    uint64_t pa;
+    HvLegacyDTFields fields;
+    if (!hv_legacy_dt_boot_args(args, 112, r->pa, r->size, &pa, size)) return 0;
+    uint8_t *p = r->host + (pa - r->pa);
+    if (!hv_legacy_dt_fields(p, *size, &fields)) return 0;
+    *tree = p;
+    return 1;
+}
+
+static void legacy_boot_identity(HvCpu *c) {
+    unsigned expected = 0;
+    if (!__atomic_compare_exchange_n(&c->m->compat_boot_done, &expected, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        return;
+    HvRam *r = c->m->main_ram;
+    if (!r || !r->host || r->size < 112) {
+        __atomic_store_n(&c->m->compat_boot_done, 3, __ATOMIC_RELEASE);
+        return;
+    }
+    uint8_t args[112];
+    uint8_t *tree = NULL;
+    size_t size = 0;
+    /* Prefer the actual boot-argument pointer carried in the early kernel's registers,
+       before falling back to a page-aligned scan of the first 1 GB of guest RAM. */
+    for (unsigned i = 0; i < 31 && !tree; i++) {
+        uint64_t at = c->x[i];
+        int have = 0;
+        if (at >= r->pa && at - r->pa <= r->size - sizeof args) {
+            memcpy(args, r->host + (at - r->pa), sizeof args);
+            have = 1;
+        } else if (at >> 40 == 0xfffffe) {
+            have = read_kernel(c, at, args, sizeof args);
+        }
+        if (have && !boot_tree(r, args, &tree, &size)) tree = NULL;
+    }
+    if (!tree) {
+        uint64_t limit = r->size < (1ull << 30) ? r->size : (1ull << 30);
+        for (uint64_t at = 0; at + sizeof args <= limit; at += 0x4000) {
+            uint8_t *candidate = NULL;
+            size_t candidate_size = 0;
+            if (!boot_tree(r, r->host + at, &candidate, &candidate_size)) continue;
+            if (tree && tree != candidate) {
+                tree = NULL;
+                break; /* ambiguous copies */
+            }
+            tree = candidate;
+            size = candidate_size;
+        }
+    }
+    const char *want_model = boot_model[0] ? boot_model : "Macmini8,1";
+    int applied = tree && hv_legacy_dt_apply(tree, size, boot_mlb, want_model);
+    __atomic_store_n(&c->m->compat_boot_done, applied ? 2u : 3u, __ATOMIC_RELEASE);
+    fprintf(stderr, "hengevm: strict iCloud identity: %s at early kernel entry (model %s)\n",
+            applied ? "root model and mlb-serial-number supplied (compatible/system-id preserved)"
+                    : "no verified writable device tree",
+            want_model);
+}
+
 void hv_legacy_vmm_configure(HvMachine *m) {
+    hv_legacy_vmm_configure_boot(m, NULL, NULL);
+}
+
+void hv_legacy_vmm_configure_boot(HvMachine *m, const char *mlb, const char *model) {
     if (!m) return;
     scope_count = 0;
     __atomic_store_n(&m->compat_pc, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&m->compat_proc_comm, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&m->compat_boot_done, 0, __ATOMIC_RELEASE);
     m->compat_match = hv_legacy_vmm_handle;
     m->compat_apply = legacy_apply;
+    m->compat_boot = NULL;
+    boot_mlb[0] = 0;
+    boot_model[0] = 0;
+    if (mlb && hv_legacy_mlb_valid(mlb)) {
+        memcpy(boot_mlb, mlb, 18);
+        snprintf(boot_model, sizeof boot_model, "%s",
+                 (model && (!strcmp(model, "Macmini8,1") || !strcmp(model, "Macmini9,1"))) ? model : "Macmini8,1");
+        m->compat_boot = legacy_boot_identity;
+    }
 }

@@ -298,17 +298,22 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
         snprintf(id.soc_name, sizeof id.soc_name, "%s", c->soc_name);
     if (c->mlb && hv_platform_mlb_matches_serial(c->mlb, id.serial))
         snprintf(id.mlb, sizeof id.mlb, "%s", c->mlb);
-    HvCfgParams cfg = {.nr_cpus = (uint32_t)ncpus, .ecid = c->ecid, .seed = c->seed,
-                       .serial = id.serial, .model = id.model, .soc_name = id.soc_name, .mlb = id.mlb};
+    HvCfgParams cfg = {.nr_cpus = (uint32_t)ncpus, .ecid = c->ecid, .seed = c->seed, .serial = id.serial};
+    if (!c->strict_icloud && !c->installer) {
+        cfg.model = id.model;
+        cfg.soc_name = id.soc_name;
+        cfg.mlb = id.mlb;
+    }
     /* Always populate distinct, stable en0/en1/wifi0/bt0 MACs from the resolved Apple OUI
-       address: macOS legacy NAC signing reads the DeviceTree Wi-Fi MAC even over Ethernet. */
+       address: macOS legacy NAC signing reads the DeviceTree Wi-Fi MAC even over Ethernet.
+       Use XOR (matching liukaixiang817/Henge) so byte 5 never wraps or collides. */
     memcpy(cfg.mac_en0, mac, 6);
     memcpy(cfg.mac_en1, mac, 6);
-    cfg.mac_en1[5] = (uint8_t)(mac[5] + 1);
+    cfg.mac_en1[5] = (uint8_t)(mac[5] ^ 1u);
     memcpy(cfg.mac_wifi0, mac, 6);
-    cfg.mac_wifi0[5] = (uint8_t)(mac[5] + 2);
+    cfg.mac_wifi0[5] = (uint8_t)(mac[5] ^ 2u);
     memcpy(cfg.mac_bt0, mac, 6);
-    cfg.mac_bt0[5] = (uint8_t)(mac[5] + 3);
+    cfg.mac_bt0[5] = (uint8_t)(mac[5] ^ 3u);
     if (c->installer) cfg.run_installer1 = cfg.run_installer2 = 1;
     if (getenv("HV_RUN_INSTALLER")) { /* experiment: "a,b" for the two installer words */
         unsigned a = 0, b2 = 0;
@@ -319,12 +324,26 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
         return fail(err, errlen, "Cannot build the machine (not enough memory for the guest's RAM?).");
     if (hv_vmapple_load_rom(&board, c->rom) != 0) return fail(err, errlen, "Cannot read the ROM (AVPBooter.vmapple2.bin).");
     hv_vmapple_reset_cpu(&board);
-    hv_legacy_vmm_configure(&m);
-    hv_dt_fixup_set_identity((c->installer || c->resuming) ? NULL : &id);
-    hv_dt_fixup_set_amfi_bypass((c->installer || c->resuming) ? 0 : c->amfi_bypass);
-    dt_fixup_on = !c->installer && !c->resuming && hv_dt_fixup_start(board.ram, board.ram_size, VMAPPLE_MEM,
-                                                                     c->product_name && *c->product_name ? c->product_name : id.product_name,
-                                                                     c->model_id && *c->model_id ? c->model_id : id.model);
+    if (c->strict_icloud && !c->installer) {
+        /* Verified macOS 15/26/27.2 iCloud path: patch ONLY root `model` and `mlb-serial-number`
+           synchronously at early kernel entry, keeping authentic `compatible`, `system-id`,
+           `model-number`, `target-type`, `target-sub-type`, and `product-name` intact. */
+        const char *strict_model = (!strcmp(id.model, "Macmini9,1") || !strcmp(id.model, "Macmini8,1"))
+                                       ? id.model
+                                       : "Macmini8,1";
+        hv_legacy_vmm_configure_boot(&m, c->resuming ? NULL : id.mlb, strict_model);
+        hv_dt_fixup_set_identity(NULL);
+        hv_dt_fixup_set_amfi_bypass(c->resuming ? 0 : c->amfi_bypass);
+        dt_fixup_on = !c->resuming && c->amfi_bypass &&
+                      hv_dt_fixup_start(board.ram, board.ram_size, VMAPPLE_MEM, NULL, NULL);
+    } else {
+        hv_legacy_vmm_configure(&m);
+        hv_dt_fixup_set_identity((c->installer || c->resuming) ? NULL : &id);
+        hv_dt_fixup_set_amfi_bypass((c->installer || c->resuming) ? 0 : c->amfi_bypass);
+        dt_fixup_on = !c->installer && !c->resuming && hv_dt_fixup_start(board.ram, board.ram_size, VMAPPLE_MEM,
+                                                                         c->product_name && *c->product_name ? c->product_name : id.product_name,
+                                                                         c->model_id && *c->model_id ? c->model_id : id.model);
+    }
     if (dt_fixup_on) hv_dt_fixup_run();
     if (board.net && !c->no_net) {
         if (hv_net_attach(&m, board.net) != 0) fprintf(stderr, "hengevm: user-mode network unavailable\n");

@@ -141,7 +141,8 @@ final class Machines: ObservableObject {
             hardwareSerial: mac.hardwareSerial,
             hardwareMLB: mac.hardwareMLB,
             hardwareMacAddress: mac.hardwareMacAddress,
-            amfiBypass: mac.amfiBypass
+            amfiBypass: mac.amfiBypass,
+            strictIcloudMode: mac.strictIcloudMode
         )
         if let data = try? JSONEncoder().encode(info) {
             try? data.write(to: dir.appendingPathComponent("machine.json"), options: .atomic)
@@ -195,7 +196,8 @@ final class Machines: ObservableObject {
                                      hardwareSerial: info.hardwareSerial,
                                      hardwareMLB: info.hardwareMLB,
                                      hardwareMacAddress: info.hardwareMacAddress,
-                                     amfiBypass: info.amfiBypass)
+                                     amfiBypass: info.amfiBypass,
+                                     strictIcloudMode: info.strictIcloudMode)
                 _ = mac.ensureHardwareIdentity()
                 let os = (try? String(contentsOf: marker, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 mac.osName = os.isEmpty ? nil : os
@@ -319,7 +321,8 @@ final class Machines: ObservableObject {
                                  hardwareSerial: info.hardwareSerial,
                                  hardwareMLB: info.hardwareMLB,
                                  hardwareMacAddress: info.hardwareMacAddress,
-                                 amfiBypass: info.amfiBypass)
+                                 amfiBypass: info.amfiBypass,
+                                 strictIcloudMode: info.strictIcloudMode)
             _ = mac.ensureHardwareIdentity()
             importing = mac.name
             unpacked = 0
@@ -1380,6 +1383,7 @@ final class Machines: ObservableObject {
             if let v = info.hardwareMLB { all[idx].hardwareMLB = v }
             if let v = info.hardwareMacAddress { all[idx].hardwareMacAddress = v }
             if let v = info.amfiBypass { all[idx].amfiBypass = v }
+            if let v = info.strictIcloudMode { all[idx].strictIcloudMode = v }
             _ = all[idx].ensureHardwareIdentity()
             if let remoteUsed = info.lastUsed {
                 if let localUsed = all[idx].lastUsed {
@@ -1414,7 +1418,8 @@ final class Machines: ObservableObject {
             hardwareSerial: info.hardwareSerial,
             hardwareMLB: info.hardwareMLB,
             hardwareMacAddress: info.hardwareMacAddress,
-            amfiBypass: info.amfiBypass
+            amfiBypass: info.amfiBypass,
+            strictIcloudMode: info.strictIcloudMode
         )
         _ = mac.ensureHardwareIdentity()
         (mac.screenWidth, mac.screenHeight) = Device.fittingScreen

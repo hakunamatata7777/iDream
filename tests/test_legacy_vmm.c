@@ -67,10 +67,13 @@ int main(void) {
     check("account settings extension", hv_legacy_vmm_process(proc, sizeof proc, &name), 1);
     const char *services[] = {"mobileactivationd", "fairplaydeviceidentityd", "AKFollowUpExtension",
         "appstoreagent", "appstored", "AppStore", "commerced", "amsengagementd", "fpsd", "fairplayd",
-        "followupd", "akauthorizationd", "AppleIDAuthAgent", "AuthKit", "com.apple.iCloudHelper",
+        "followupd", "akauthorizationd", "AppleIDAuthAgent", "AuthKit", "AuthKitUI", "com.apple.iCloudHelper",
         "Setup Assistant", "fileproviderd", "ckdiscretionaryd", "cloudpaird",
         "EscrowSecurityAlert", "ProtectedCloudKeySyncing", "Music", "TV", "Podcasts", "Books", "itunescloudd",
-        "Messages", "FaceTime", "cloudd", "CloudKeychainProxy", "cdpd", "secd", "Passwords"};
+        "Messages", "FaceTime", "cloudd", "CloudKeychainProxy", "cdpd", "secd", "Passwords",
+        "AOSHeartbeat", "AOSPushRelay", "aosnotifyd", "com.apple.AOSKit.AOSMigrate",
+        "com.apple.AccountPolicyHelper", "InternetAccounts", "CloudSettings", "cloudsettingsd",
+        "CoreServicesUIAgent", "Safari", "Mail", "cloudphotod"};
     for (unsigned i = 0; i < sizeof services / sizeof *services; i++) {
         size_t n = strlen(services[i]), short_n = n < 16 ? n : 16;
         memset(proc, 0, sizeof proc);
@@ -96,9 +99,18 @@ int main(void) {
     check("uninitialized profile is rejected", hv_legacy_vmm_process_at(proc, sizeof proc, 0, &name), 0);
     check("overflowing offset is rejected", hv_legacy_vmm_process_at(proc, sizeof proc, (size_t)-1, &name), 0);
     check("truncated 27.2 fields rejected", hv_legacy_vmm_process_at(proc, 0x5bc + 49, 0x5bc, &name), 0);
+    check("dynamic proc_t scan finds 0x5bc", hv_legacy_vmm_find_offset(proc, sizeof proc) == 0x5bc, 1);
     memset(proc + 0x5bc + 17, 0, 33);
     memcpy(proc + 0x5bc + 17, "adid", 5);
     check("inconsistent 27.2 names rejected", hv_legacy_vmm_process_at(proc, sizeof proc, 0x5bc, &name), 0);
+    memset(proc, 0, sizeof proc);
+    memcpy(proc + 0x610, "appleaccountd", 14);
+    memcpy(proc + 0x610 + 17, "appleaccountd", 14);
+    check("dynamic proc_t scan finds future offset 0x610", hv_legacy_vmm_find_offset(proc, sizeof proc) == 0x610, 1);
+    memset(proc, 0, sizeof proc);
+    memcpy(proc + 0x5bc, "WindowServer", 13);
+    memcpy(proc + 0x5bc + 17, "WindowServer", 13);
+    check("dynamic proc_t scan ignores WindowServer", hv_legacy_vmm_find_offset(proc, sizeof proc) == 0, 1);
     printf("legacy VMM: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

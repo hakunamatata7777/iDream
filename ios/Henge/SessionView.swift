@@ -61,6 +61,7 @@ struct SessionView: View {
     @State private var helperRunning = false
     @State private var helperOutdated = false
     @State private var shown = CGSize(width: 0.5, height: 0.5) // how much of the Mac's screen the zoomed view shows
+    @State private var pasteRefreshToken = UUID()
     @Environment(\.scenePhase) private var scenePhase
 
 
@@ -266,6 +267,7 @@ struct SessionView: View {
         .onChange(of: scenePhase) { phase in
             let currentMac = runningMac ?? mac
             guard phase != .active else {
+                pasteRefreshToken = UUID()
                 display.refresh()
                 InstantResume.cameBack(currentMac)
                 return
@@ -277,6 +279,9 @@ struct SessionView: View {
             VolumeClicks.shared.releaseButtons()
             if phase == .inactive { InstantResume.pause() }
             if phase == .background && bootRAM > 0 { InstantResume.suspend(currentMac, ramMB: bootRAM, cpus: bootCPUs) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
+            pasteRefreshToken = UUID()
         }
         .onChange(of: showDetails) { showing in
             if showing { HardwareKeys.releaseAll(); StickyKeys.shared.releaseAll(); sillKeyboard.releaseAll() }
@@ -474,6 +479,7 @@ struct SessionView: View {
         .labelStyle(.iconOnly)
         .buttonBorderShape(.circle)
         .tint(Desk.raised)
+        .id(pasteRefreshToken)
     }
 
     /// Hides the session's controls; four fingers bring them back.
@@ -778,7 +784,7 @@ struct SessionView: View {
                     }
 
                     Button {
-                        UIPasteboard.general.string = "sudo sh -c 'rm -rf \"/var/root/Library/Application Support/com.apple.adid\"/* /var/db/adi/* /var/db/fpsd/adi/* /Users/Shared/adi/* 2>/dev/null'; rm -rf ~/Library/Caches/com.apple.akd* ~/Library/Caches/com.apple.authkit* ~/Library/Caches/com.apple.AppleMediaServices* ~/Library/Caches/com.apple.commerce* ~/Library/Caches/com.apple.appstore* ~/Library/Caches/CloudKit/com.apple.akd* 2>/dev/null; sudo killall -9 adid akd accountsd appleaccountd followupd apsd cloudd amsaccountsd amsengagementd storeaccountd commerced appstoreagent appstored fairplayd fpsd identityservicesd 2>/dev/null; echo \"done\""
+                        UIPasteboard.general.string = "sudo sh -c 'rm -rf \"/var/root/Library/Application Support/com.apple.adid\"/* /var/db/adi/* /var/db/fpsd/adi/* /Users/Shared/adi/* 2>/dev/null; true'; sh -c 'rm -rf \"$HOME\"/Library/Caches/com.apple.akd* \"$HOME\"/Library/Caches/com.apple.authkit* \"$HOME\"/Library/Caches/com.apple.appleaccount* \"$HOME\"/Library/Caches/com.apple.AppleMediaServices* \"$HOME\"/Library/Caches/com.apple.commerce* \"$HOME\"/Library/Caches/com.apple.appstore* \"$HOME\"/Library/Caches/CloudKit/com.apple.akd* \"$HOME\"/Library/Preferences/MobileMeAccounts.plist \"$HOME\"/Library/Preferences/com.apple.icloud.* \"$HOME\"/Library/Preferences/com.apple.accountsd.* \"$HOME\"/Library/Preferences/com.apple.akd.plist 2>/dev/null; true'; sudo killall -9 adid akd accountsd appleaccountd followupd apsd cloudd amsaccountsd amsengagementd storeaccountd commerced appstoreagent appstored fairplayd fpsd identityservicesd 2>/dev/null; echo \"done\""
                         copiedTerminalTag = "appleid"
                     } label: {
                         HStack {
@@ -952,9 +958,10 @@ struct SessionView: View {
             configuredMac.resolvedMLB
         )
         henge_vm_set_amfi_bypass(configuredMac.effectiveAmfiBypass ? 1 : 0)
+        henge_vm_set_strict_icloud(configuredMac.effectiveStrictIcloudMode ? 1 : 0)
         HengeLog.log(
             "session",
-            "Hardware identity: \(configuredMac.resolvedProductName) (\(configuredMac.resolvedModelID), \(configuredMac.resolvedBoardID), \(configuredMac.resolvedChipName)), SN \(configuredMac.resolvedSerial), MLB \(configuredMac.resolvedMLB), MAC \(configuredMac.resolvedMacAddress), AMFI bypass \(configuredMac.effectiveAmfiBypass)"
+            "Hardware identity: \(configuredMac.resolvedProductName) (\(configuredMac.resolvedModelID), \(configuredMac.resolvedBoardID), \(configuredMac.resolvedChipName)), SN \(configuredMac.resolvedSerial), MLB \(configuredMac.resolvedMLB), MAC \(configuredMac.resolvedMacAddress), AMFI bypass \(configuredMac.effectiveAmfiBypass), strict iCloud \(configuredMac.effectiveStrictIcloudMode)"
         )
         let activeCPUs = configuredMac.effectiveCPUs
         if activeCPUs != configuredMac.configuredCPUs {
