@@ -154,6 +154,7 @@ int hv_legacy_vmm_handle(HvCpu *cpu, uint64_t pc) {
 void hv_legacy_vmm_configure(HvMachine *m) {
     if (!m) return;
     scope_count = 0;
+    __atomic_store_n(&m->compat_pc, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&m->compat_proc_comm, 0, __ATOMIC_RELEASE);
     m->compat_match = hv_legacy_vmm_handle;
     m->compat_apply = legacy_apply;

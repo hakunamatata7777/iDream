@@ -61,7 +61,8 @@ int hv_legacy_vmm_process_at(const uint8_t *proc, size_t size, size_t off, const
         "AuthenticationServicesAgent", "identityservicesd", "apsd",
         /* Purchase and device-activation helpers also choose an identity route. */
         "App Store", "appstoreagent", "storekitd", "storedownloadd", "storeassetd",
-        "storeuid", "commerce", "mobileactivationd", "fairplaydeviceidentityd",
+        "storeuid", "commerce", "commerced", "amsengagementd",
+        "mobileactivationd", "fairplaydeviceidentityd", "fpsd", "fairplayd",
         "Messages", "FaceTime", "imagent", "IMDPersistenceAgent", "imtransferagent",
         /* Cloud data, Find My, and encrypted-account services. */
         "cloudd", "bird", "CloudKeychainProxy", "TrustedPeersHelper", "securityd",
