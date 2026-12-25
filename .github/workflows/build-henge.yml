@@ -28,6 +28,7 @@ on:
         default: "macos-26-intel"
         options:
           - "macos-26-intel"
+          - "macos-26"
           - "xcode-27"
 
 env:
@@ -41,7 +42,7 @@ env:
 jobs:
   build:
     # Default to macos-26-intel (Xcode 26.6, 4 Intel CPUs, 14 GB RAM) to avoid
-    # Apple Silicon hosted runner capacity timeouts; xcode-27 remains selectable.
+    # Apple Silicon hosted runner capacity timeouts; macos-26 and xcode-27 remain selectable.
     runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 120
 
@@ -73,7 +74,39 @@ jobs:
       - name: Install build tools
         run: |
           set -euxo pipefail
-          brew install xcodegen meson ninja pkg-config
+          # Avoid Homebrew source builds on macos-26-intel (Homebrew 7+ dropped x86_64 bottles).
+          # Ninja and pkgconf are preinstalled on macos-26 runners; install meson/packaging via venv
+          # and XcodeGen from its universal (x86_64 + arm64) GitHub release archive.
+          VENV="$RUNNER_TEMP/build-tools-venv"
+          python3 -m venv "$VENV"
+          "$VENV/bin/pip" install --quiet --upgrade pip meson packaging
+          command -v ninja >/dev/null 2>&1 || "$VENV/bin/pip" install --quiet ninja
+          if ! command -v pkg-config >/dev/null 2>&1; then
+            if command -v pkgconf >/dev/null 2>&1; then
+              ln -sf "$(command -v pkgconf)" "$VENV/bin/pkg-config"
+            else
+              HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 brew install pkg-config
+            fi
+          fi
+          echo "$VENV/bin" >> "$GITHUB_PATH"
+          export PATH="$VENV/bin:$PATH"
+
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" \
+              "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip"
+            unzip -qo "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen-pkg"
+            sudo mkdir -p /usr/local/bin /usr/local/share
+            sudo ditto "$RUNNER_TEMP/xcodegen-pkg/xcodegen/bin" /usr/local/bin
+            sudo ditto "$RUNNER_TEMP/xcodegen-pkg/xcodegen/share" /usr/local/share
+            echo "/usr/local/bin" >> "$GITHUB_PATH"
+            export PATH="/usr/local/bin:$PATH"
+          fi
+
+          xcodegen --version
+          meson --version
+          ninja --version
+          pkg-config --version
+
           # Runner images ship rustup; add the iOS target if it's missing.
           rustup target add aarch64-apple-ios || {
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
