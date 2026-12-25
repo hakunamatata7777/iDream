@@ -119,7 +119,7 @@ static void test_name_only(void) {
 static void test_too_long(void) {
     uint32_t len_off = 0;
     b_vmapple("Apple Virtual Machine 1", &len_off);
-    CHECK(hv_dt_fixup_start(blob, sizeof blob, 0, "A name far too long for the slot", NULL) == 1); /* nothing fits: nothing to do */
+    CHECK(hv_dt_fixup_start(blob, sizeof blob, 0, "A name far too long for the slot", NULL) == 0); /* nothing fits: nothing to do */
     CHECK(hv_dt_fixup_blob(blob, sizeof blob) == 0);
     CHECK(memcmp(blob + len_off + 8, "Apple Virtual Machine 1", 24) == 0);
 }
@@ -160,7 +160,9 @@ static void test_scan(void) {
     CHECK(memmem(ram, size, "iPhone 17 Pro", 13));
     CHECK(memmem(ram, size, "iPhone18,1", 10));
     hv_dt_fixup_poll(); /* throttled: a no-op, and safe */
-    CHECK(hv_dt_fixup_start(ram, size, 0, NULL, NULL) == 1);
+    CHECK(hv_dt_fixup_start(ram, size, 0, NULL, NULL) == 0); /* AMFI bypass is opt-in (off by default) */
+    hv_dt_fixup_set_amfi_bypass(1);
+    CHECK(hv_dt_fixup_start(ram, size, 0, NULL, NULL) == 1); /* opt-in AMFI bypass activates scan */
     hv_dt_fixup_poll();
     free(ram);
 }
@@ -539,7 +541,7 @@ static void build_tree_adt(void) {
     a_u32(2);
     a_u32(0);
     a_prop("name", "arm-io\0", 7);
-    a_prop("compatible", "arm-io,vmapple1\0", 18);
+    a_prop("compatible", "arm-io,vmapple1\0", 17);
 }
 
 /* The tree's model and product name are the ECID profile's real ones, not the stock strings: the
@@ -602,6 +604,94 @@ static void test_adt_by_string(void) {
     free(ram);
 }
 
+/* Growing a short serial slot updates boot_args.deviceTreeLength (uint32_t at +104). Writing 8 bytes
+   used to clobber CommandLine[0..3] at +108 with NULs. Also verifies AMFI bypass stays OFF by default
+   and injects amfi_get_out_of_my_way=1 only when explicitly enabled. */
+static void test_boot_args_4byte_len_and_amfi_toggle(void) {
+    static const uint8_t mac[6] = {0x00, 0x16, 0xcb, 0x11, 0x22, 0x33};
+    HvPlatformId id;
+    hv_platform_from_ecid(&id, 0x7777, mac, "C07G4123JYVX");
+    snprintf(id.board_id, sizeof id.board_id, "%s", "J174AP");
+    CHECK(hv_platform_mlb_matches_serial("C07114200GUKXPG1H", "C07G4123JYVX") ||
+          !hv_platform_mlb_valid("C07114200GUKXPG1H"));
+    /* Find a valid classic C07...KXPG MLB matching 12-char serial by prefix 3. */
+    char classic_mlb[18] = "C07114200GUKXPG10";
+    static const char alpha[] = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+    for (size_t i = 0; i < 34; i++) {
+        classic_mlb[16] = alpha[i];
+        if (hv_platform_mlb_valid(classic_mlb)) break;
+    }
+    CHECK(hv_platform_mlb_matches_serial(classic_mlb, "C07G4123JYVX") == 1);
+    CHECK(hv_platform_mlb_matches_serial(classic_mlb, "W80G4123JYVX") == 0);
+    CHECK(hv_platform_mlb_matches_serial(id.mlb, id.serial) == 1);
+
+    for (int amfi = 0; amfi <= 1; amfi++) {
+        uint64_t size = 2 << 20, ba_off = 0x1000, dt_off = 0x20000;
+        uint8_t *ram = calloc(1, size);
+        CHECK(ram != NULL);
+        if (!ram) return;
+        apos = 0;
+        memset(adt, 0, sizeof adt);
+        a_u32(4); /* root: model, compatible, target-sub-type, serial-number (short 8-byte slot!) */
+        a_u32(2); /* product, arm-io */
+        a_prop("model", "VirtualMac2,1\0", 14);
+        a_prop("compatible", "VMA2MACOSAP\0VirtualMac2,1\0AppleVirtualPlatformARM\0", 50);
+        a_prop("target-sub-type", "VMA2MACOSAP\0", 12);
+        a_prop("serial-number", "C02D5T2M", 8); /* 8 bytes -> must grow for 12-char serial + NUL */
+        a_u32(2);
+        a_u32(0);
+        a_prop("name", "product\0", 8);
+        a_prop("product-name", "Apple Virtual Machine 1\0", 24);
+        a_u32(1);
+        a_u32(0);
+        a_prop("name", "arm-io\0", 7);
+        uint32_t init_len = (uint32_t)apos;
+        memcpy(ram + dt_off, adt, init_len);
+
+        uint16_t rev_ver[2] = {2, 2};
+        uint64_t q[14] = {0};
+        q[1] = 0xfffffe0007004000ull; /* virtBase */
+        q[2] = 0x70000000ull;         /* physBase */
+        q[3] = size;                  /* memSize */
+        q[12] = q[1] + dt_off;        /* DeviceTreeP */
+        q[13] = init_len;             /* deviceTreeLength at +104 */
+        memcpy(ram + ba_off, q, sizeof q);
+        memcpy(ram + ba_off, rev_ver, sizeof rev_ver);
+        memcpy(ram + ba_off + 108, "debug=0x100", 12);
+
+        hv_dt_fixup_set_identity(&id);
+        hv_dt_fixup_set_amfi_bypass(amfi);
+        CHECK(hv_dt_fixup_start(ram, size, q[2], "Mac mini", "Macmini8,1") == 1);
+        hv_dt_fixup_poll();
+        hv_dt_fixup_poll(); /* second poll exercises patch_final() growth + length publish */
+
+        uint32_t pub_len = 0;
+        memcpy(&pub_len, ram + ba_off + 104, 4);
+        CHECK(pub_len > init_len); /* grew for 12-char serial + NUL */
+        const char *cmd = (const char *)(ram + ba_off + 108);
+        CHECK(strncmp(cmd, "debug=0x100", 11) == 0); /* NEVER clobbered by 8-byte write! */
+        if (amfi) CHECK(strstr(cmd, "amfi_get_out_of_my_way=1") != NULL);
+        else CHECK(strstr(cmd, "amfi_get_out_of_my_way") == NULL);
+        CHECK(memmem(ram + dt_off, pub_len, "J174AP\0Macmini8,1\0", 18) != NULL);
+        CHECK(memmem(ram + dt_off, pub_len, "C07G4123JYVX\0", 13) != NULL);
+        hv_dt_fixup_stop();
+        free(ram);
+    }
+}
+
+static void test_dtb_header_snapshot(void) {
+    b_vmapple("Apple Virtual Machine 1", NULL);
+    HvDtbHeader h;
+    CHECK(hv_dtb_header(blob, sizeof blob, &h) == 1);
+    /* Corrupt live header bytes after taking the snapshot: walk must still stay within h. */
+    put32(blob + 4, 0xffffffffu);
+    put32(blob + 36, 0xffffffffu);
+    CHECK(hv_dt_fixup_start(blob, sizeof blob, 0, "Mac mini", "Macmini8,1") == 1);
+    CHECK(hv_dt_fixup_walk(blob, &h) == 2);
+    CHECK(memmem(blob, h.total, "Macmini8,1", 10) != NULL);
+    CHECK(memmem(blob, h.total, "Mac mini", 8) != NULL);
+}
+
 int main(void) {
     test_identity_props();
     test_identity_short_serial();
@@ -623,6 +713,8 @@ int main(void) {
     test_adt_by_string();
     test_adt_chosen_over_profile();
     test_stop_waits_for_the_scan_thread();
+    test_boot_args_4byte_len_and_amfi_toggle();
+    test_dtb_header_snapshot();
     if (failures) fprintf(stderr, "test_dt_fixup: %d failure%s\n", failures, failures == 1 ? "" : "s");
     else printf("test_dt_fixup: all pass\n");
     return failures ? 1 : 0;

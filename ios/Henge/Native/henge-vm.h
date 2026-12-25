@@ -102,6 +102,7 @@ void henge_vm_set_identity(const char *soc_name, const char *product_name, const
 void henge_vm_set_hardware_identity(const char *soc_name, const char *product_name, const char *model_id,
                                     const char *board_id, const char *serial, const char *mac_en0,
                                     const char *mlb);
+void henge_vm_set_amfi_bypass(int enabled);
 void henge_vm_set_recovery(int enabled);
 /* The panel's physical size; 0, 0 for the default (a ~122 ppi, 1x screen). Before boot. */
 void henge_vm_set_display_mm(uint32_t width_mm, uint32_t height_mm);

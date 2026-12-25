@@ -37,13 +37,15 @@ typedef struct HvPlatformId {
     /* Model Number: the part number System Information shows beside the model identifier, eleven
        characters with the leading Z of a build-to-order machine. */
     char model_number[12];
-    /* The model identifier, in the firmware's thirteen-character slot: "iMac21,1", "Mac13,1",
-       "Macmini9,1", "Mac17,13". */
-    char model[13];
+    /* The model identifier, in the firmware's slot: "iMac21,1", "Mac13,1",
+       "Macmini9,1", "Macmini8,1", "Mac17,13". */
+    char model[16];
+    /* The board identifier (e.g. "J714sAP", "J375cAP", "J274AP", "J174AP"). Empty: derive from model. */
+    char board_id[16];
     /* The product's name, in the firmware's twenty-three-character product-name slot. */
     char product_name[24];
-    /* The chip, as the guest's config region carries it ("Apple M1", "Apple M1 Max"). */
-    char soc_name[16];
+    /* The chip, as the guest's config region carries it ("Apple M1", "Apple M1 Max", "Apple M5 Pro"). */
+    char soc_name[32];
 } HvPlatformId;
 
 /* The NIC address this Mac reports: one of Apple's OUIs and three bytes from the ECID. The
@@ -67,5 +69,9 @@ void hv_platform_uuid_text(const uint8_t uuid[16], char out[37]);
 
 /* 1 when mlb is 17 Apple-alphabet characters with a valid base-34 check character. */
 int hv_platform_mlb_valid(const char *mlb);
+
+/* 1 when mlb is valid and matches serial's prefix (3-char plant for 12-char classic macserial
+   serials, 5-char prefix for modern 10-char serials). */
+int hv_platform_mlb_matches_serial(const char *mlb, const char *serial);
 
 #endif

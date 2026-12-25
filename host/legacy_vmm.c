@@ -57,7 +57,7 @@ static size_t read_kernel_up_to(HvCpu *c, uint64_t va, void *out, size_t n) {
 
 /* One line per process the policy answers for, so a field log shows what it reached. */
 static pthread_mutex_t scope_lock = PTHREAD_MUTEX_INITIALIZER;
-static char scope_names[64][33];
+static char scope_names[128][33];
 static unsigned scope_count;
 
 static void log_scope(const char *caller, unsigned result) {

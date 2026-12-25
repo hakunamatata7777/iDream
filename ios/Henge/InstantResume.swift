@@ -25,7 +25,9 @@ enum InstantResume {
         let stamp = info["HengeBuildDate"] as? String ?? "?"
         return "Henge \(version) (\(build)) \(commit) \(stamp) mac \(mac.id.uuidString) ram \(ramMB) cpus \(cpus) "
             + "screen \(mac.screen.width)x\(mac.screen.height) retina \(mac.isRetina) "
-            + "host \(Device.modelIdentifier) phys \(ProcessInfo.processInfo.physicalMemory >> 20)"
+            + "host \(Device.modelIdentifier) phys \(ProcessInfo.processInfo.physicalMemory >> 20) "
+            + "model \(mac.resolvedModelID) board \(mac.resolvedBoardID) sn \(mac.resolvedSerial) "
+            + "mlb \(mac.resolvedMLB) macaddr \(mac.resolvedMacAddress) amfi \(mac.effectiveAmfiBypass ? 1 : 0)"
     }
 
     /// A whole saved Mac for these settings, and when it was saved.

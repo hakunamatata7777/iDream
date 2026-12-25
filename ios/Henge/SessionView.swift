@@ -778,7 +778,7 @@ struct SessionView: View {
                     }
 
                     Button {
-                        UIPasteboard.general.string = "sudo sh -c 'rm -rf \"/var/root/Library/Application Support/com.apple.adid\"/* /var/db/adi/* /var/db/fpsd/adi/* /Users/Shared/adi/* 2>/dev/null'; rm -rf ~/Library/Caches/com.apple.akd* ~/Library/Caches/com.apple.authkit* ~/Library/Caches/com.apple.AppleMediaServices* ~/Library/Caches/CloudKit/com.apple.akd* 2>/dev/null; sudo killall -9 adid akd accountsd appleaccountd followupd apsd cloudd 2>/dev/null; echo \"done\""
+                        UIPasteboard.general.string = "sudo sh -c 'rm -rf \"/var/root/Library/Application Support/com.apple.adid\"/* /var/db/adi/* /var/db/fpsd/adi/* /Users/Shared/adi/* 2>/dev/null'; rm -rf ~/Library/Caches/com.apple.akd* ~/Library/Caches/com.apple.authkit* ~/Library/Caches/com.apple.AppleMediaServices* ~/Library/Caches/com.apple.commerce* ~/Library/Caches/com.apple.appstore* ~/Library/Caches/CloudKit/com.apple.akd* 2>/dev/null; sudo killall -9 adid akd accountsd appleaccountd followupd apsd cloudd amsaccountsd amsengagementd storeaccountd commerced appstoreagent appstored fairplayd fpsd identityservicesd 2>/dev/null; echo \"done\""
                         copiedTerminalTag = "appleid"
                     } label: {
                         HStack {
@@ -951,9 +951,10 @@ struct SessionView: View {
             configuredMac.resolvedMacAddress,
             configuredMac.resolvedMLB
         )
+        henge_vm_set_amfi_bypass(configuredMac.effectiveAmfiBypass ? 1 : 0)
         HengeLog.log(
             "session",
-            "Hardware identity: \(configuredMac.resolvedProductName) (\(configuredMac.resolvedModelID), \(configuredMac.resolvedBoardID), \(configuredMac.resolvedChipName)), SN \(configuredMac.resolvedSerial), MLB \(configuredMac.resolvedMLB), MAC \(configuredMac.resolvedMacAddress)"
+            "Hardware identity: \(configuredMac.resolvedProductName) (\(configuredMac.resolvedModelID), \(configuredMac.resolvedBoardID), \(configuredMac.resolvedChipName)), SN \(configuredMac.resolvedSerial), MLB \(configuredMac.resolvedMLB), MAC \(configuredMac.resolvedMacAddress), AMFI bypass \(configuredMac.effectiveAmfiBypass)"
         )
         let activeCPUs = configuredMac.effectiveCPUs
         if activeCPUs != configuredMac.configuredCPUs {

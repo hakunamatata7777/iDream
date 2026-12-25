@@ -39,10 +39,10 @@ static int id_active; /* this machine's identity is in `identity` */
    tree, and the trees found by their serial-number or own product name, set this; a tree found
    only by its magic in the scan does not. */
 static int patch_real;
-static _Atomic int active; /* the scan thread reads it; stop() clears it from the guest thread */
-static _Atomic int scan_busy; /* 1 while the scan thread is inside a pass; stop() waits for it, so the RAM the
-                                 thread reads is never freed under it (a guest restart tore the machine down
-                                 while the thread still scanned -> SIGSEGV in hv_dt_fixup_poll) */
+static int amfi_pending, amfi_active; /* opt-in boot_args amfi_get_out_of_my_way=1 injection */
+static _Atomic int active; /* the scan thread reads it; stop()/join() clears it */
+static pthread_t scan_tid;
+static int scan_running;
 static int total_changed, diag, identity_logged;
 static double started, last_pass;
 static uint64_t tracked[8];
@@ -55,6 +55,7 @@ static uint64_t final_ba_off;
 static int have_final_ba_off, ba_cmd_logged;
 
 static void patch_boot_args_cmdline(uint64_t ba_off) {
+    if (!amfi_active) return;
     if (ba_off + 108 + 1024 > ram_size) return;
     char *cmd = (char *)(ram + ba_off + 108);
     size_t len = strnlen(cmd, 1023);
@@ -99,14 +100,30 @@ static uint32_t le32(const uint8_t *p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
-/* A flattened device tree (v17 header), whole within avail. */
-static int is_dtb(const uint8_t *b, uint64_t avail) {
-    if (avail < 40 || be32(b) != 0xd00dfeed) return 0;
-    uint32_t total = be32(b + 4), off_struct = be32(b + 8), off_strings = be32(b + 12);
-    uint32_t version = be32(b + 20), size_strings = be32(b + 32), size_struct = be32(b + 36);
+/* A flattened device tree (v17 header), read once into h so concurrent guest writes cannot
+   shift the bounds between validation and walking (Leviidev/Henge #232). */
+int hv_dtb_header(const uint8_t *b, uint64_t avail, HvDtbHeader *h) {
+    if (!b || !h || avail < 40) return 0;
+    uint8_t snap[40];
+    memcpy(snap, b, sizeof snap);
+    if (be32(snap) != 0xd00dfeed) return 0;
+    uint32_t total = be32(snap + 4), off_struct = be32(snap + 8), off_strings = be32(snap + 12);
+    uint32_t version = be32(snap + 20), size_strings = be32(snap + 32), size_struct = be32(snap + 36);
     if (version < 16 || version > 18 || total < 40 || total > (1u << 20) || total > avail) return 0;
-    return off_struct < total && off_strings < total && size_struct <= total - off_struct &&
-           size_strings <= total - off_strings;
+    if (off_struct >= total || off_strings >= total || size_struct > total - off_struct ||
+        size_strings > total - off_strings)
+        return 0;
+    h->total = total;
+    h->off_struct = off_struct;
+    h->off_strings = off_strings;
+    h->size_struct = size_struct;
+    h->size_strings = size_strings;
+    return 1;
+}
+
+static int is_dtb(const uint8_t *b, uint64_t avail) {
+    HvDtbHeader h;
+    return hv_dtb_header(b, avail, &h);
 }
 
 /* The stock-only replacement: a tree that is not the machine's keeps its own model and name. */
@@ -136,7 +153,7 @@ static int replace_identity(uint8_t *data, uint32_t len, const char *prop, const
         uint32_t oldpad = (len + 3) & ~3u, newpad = (wl + 3) & ~3u;
         uint64_t delta = (uint64_t)newpad - oldpad;
         uint64_t at = grow_root ? (uint64_t)(data - grow_root) : 0;
-        if (!grow_root || at + oldpad > grow_span || grow_span + delta > grow_room || delta > 64) {
+        if (!grow_root || at < 4 || at + oldpad > grow_span || grow_span + delta > grow_room || delta > 64) {
             /* No room to grow. A serial slot iBoot made eight bytes wide then keeps the
                firmware's bytes, and the guest prints them and the next property's name as
                the serial (Sonoma, 2026-12-09). A NUL-terminated prefix is still a string. */
@@ -160,7 +177,7 @@ static int replace_identity(uint8_t *data, uint32_t len, const char *prop, const
         }
         memmove(grow_root + at + newpad, grow_root + at + oldpad, grow_span - (at + oldpad));
         const uint8_t size_le[4] = {(uint8_t)wl, (uint8_t)(wl >> 8), (uint8_t)(wl >> 16), (uint8_t)(wl >> 24)};
-        memcpy(data - 4, size_le, 4); /* the property's size field, just before its value */
+        memcpy(grow_root + at - 4, size_le, 4); /* the property's size field, just before its value */
         memcpy(data, want, wl);
         memset(data + wl, 0, newpad - wl);
         grow_span += delta;
@@ -209,11 +226,13 @@ static int identity_prop(const char *name, uint8_t *data, uint32_t len, uint32_t
 
 static const char *board_for_model(const char *model, char *board_up, size_t up_sz, char *board_lo, size_t lo_sz) {
     const char *board = "J714sAP";
-    if (model && !strcmp(model, "Mac17,3")) board = "J713sAP";
+    if (id_active && identity.board_id[0]) board = identity.board_id;
+    else if (model && !strcmp(model, "Mac17,3")) board = "J713sAP";
     else if (model && !strcmp(model, "Mac17,4")) board = "J715sAP";
     else if (model && !strcmp(model, "Mac17,5")) board = "J714cAP";
     else if (model && !strcmp(model, "Mac13,1")) board = "J375cAP";
     else if (model && !strcmp(model, "Macmini9,1")) board = "J274AP";
+    else if (model && !strcmp(model, "Macmini8,1")) board = "J174AP";
     else if (model && !strcmp(model, "iMac21,1")) board = "J456AP";
     if (board_up && up_sz) {
         size_t i = 0;
@@ -425,12 +444,20 @@ static uint8_t *adt_find_path(uint8_t *root, uint64_t avail, const char *path, u
     return cur;
 }
 
-int hv_dt_fixup_blob(uint8_t *b, uint64_t avail) {
-    if (!is_dtb(b, avail)) return 0;
-    uint32_t off_struct = be32(b + 8), off_strings = be32(b + 12);
-    uint32_t size_strings = be32(b + 32), size_struct = be32(b + 36);
-    const uint8_t *strings = b + off_strings, *stop = b + off_struct + size_struct;
-    const uint8_t *p = b + off_struct;
+static int prop_eq(const uint8_t *pname, uint32_t room, const char *lit) {
+    size_t n = strlen(lit) + 1;
+    return room >= n && memcmp(pname, lit, n) == 0;
+}
+
+/* Walks the struct block within the bounds of a header snapshot. Every field is
+   read once, and every read and write stays inside [off_struct, off_struct +
+   size_struct) or [off_strings, off_strings + size_strings) of h, whatever the
+   guest writes meanwhile. Names are compared with bounded memcmp, never strcmp. */
+int hv_dt_fixup_walk(uint8_t *b, const HvDtbHeader *h) {
+    if (!b || !h) return 0;
+    const uint32_t size_strings = h->size_strings;
+    const uint8_t *strings = b + h->off_strings, *stop = b + h->off_struct + h->size_struct;
+    const uint8_t *p = b + h->off_struct;
     int depth = 0, in_product = 0, changed = 0;
     while (p + 4 <= stop) {
         uint32_t tok = be32(p);
@@ -441,11 +468,12 @@ int hv_dt_fixup_blob(uint8_t *b, uint64_t avail) {
             const uint8_t *name = p;
             while (p < stop && *p) p++;
             if (p >= stop) break;
+            size_t nlen = (size_t)(p - name); /* bytes before the NUL this pass saw */
             p++;
             p += (4 - ((uintptr_t)p & 3)) & 3;
             if (p > stop) break;
             depth++;
-            if (depth == 2) in_product = !strcmp((const char *)name, "product");
+            if (depth == 2) in_product = nlen == 7 && memcmp(name, "product", 7) == 0;
             continue;
         }
         if (tok == 2) { /* FDT_END_NODE */
@@ -456,27 +484,42 @@ int hv_dt_fixup_blob(uint8_t *b, uint64_t avail) {
         if (tok != 3 || p + 8 > stop) break; /* FDT_PROP: {len, nameoff, data} */
         uint32_t len = be32(p), nameoff = be32(p + 4);
         p += 8;
-        if (len > (uint64_t)(stop - p) || nameoff >= size_strings ||
-            !memchr(strings + nameoff, 0, size_strings - nameoff)) break;
+        if (len > (uint64_t)(stop - p) || nameoff >= size_strings) break;
         uint8_t *data = (uint8_t *)p;
         p += (len + 3) & ~3u;
         if (p > stop) break;
-        const char *pname = (const char *)(strings + nameoff);
-        if (want_model[0] && (!strcmp(pname, "target-type") || (depth == 1 && !strcmp(pname, "model")) ||
-                              !strcmp(pname, "prtp") || !strcmp(pname, "fdr-product-type") ||
-                              !strcmp(pname, "sub-product-type"))) {
-            int r = patch_real ? replace_identity(data, len, pname, want_model, NULL, 0)
+        const uint8_t *pname = strings + nameoff;
+        uint32_t room = size_strings - nameoff;
+        const char *model_prop = NULL;
+        if (want_model[0]) {
+            if (prop_eq(pname, room, "target-type")) model_prop = "target-type";
+            else if (depth == 1 && prop_eq(pname, room, "model")) model_prop = "model";
+            else if (prop_eq(pname, room, "prtp")) model_prop = "prtp";
+            else if (prop_eq(pname, room, "fdr-product-type")) model_prop = "fdr-product-type";
+            else if (prop_eq(pname, room, "sub-product-type")) model_prop = "sub-product-type";
+        }
+        if (model_prop) {
+            int r = patch_real ? replace_identity(data, len, model_prop, want_model, NULL, 0)
                                : replace(data, len, STOCK_MODEL, want_model);
             if (r) changed += r;
-        } else if (depth == 2 && in_product && want_name[0] && !strcmp(pname, "product-name")) {
-            int r = patch_real ? replace_identity(data, len, pname, want_name, NULL, 0)
+        } else if (depth == 2 && in_product && want_name[0] && prop_eq(pname, room, "product-name")) {
+            int r = patch_real ? replace_identity(data, len, "product-name", want_name, NULL, 0)
                                : replace(data, len, STOCK_NAME, want_name);
             if (r) changed += r;
-        } else {
-            changed += identity_prop(pname, data, len, NULL);
+        } else if (id_active) {
+            if (prop_eq(pname, room, "serial-number")) changed += identity_prop("serial-number", data, len, NULL);
+            else if (prop_eq(pname, room, "mlb-serial-number")) changed += identity_prop("mlb-serial-number", data, len, NULL);
+            else if (prop_eq(pname, room, "model-number")) changed += identity_prop("model-number", data, len, NULL);
+            else if (prop_eq(pname, room, "system-id")) changed += identity_prop("system-id", data, len, NULL);
         }
     }
     return changed;
+}
+
+int hv_dt_fixup_blob(uint8_t *b, uint64_t avail) {
+    HvDtbHeader h;
+    if (!hv_dtb_header(b, avail, &h)) return 0;
+    return hv_dt_fixup_walk(b, &h);
 }
 
 void hv_dt_fixup_set_identity(const HvPlatformId *id) {
@@ -486,16 +529,21 @@ void hv_dt_fixup_set_identity(const HvPlatformId *id) {
     id_ready = 1;
 }
 
-static void wait_thread_done(void);
+void hv_dt_fixup_set_amfi_bypass(int enabled) {
+    amfi_pending = enabled ? 1 : 0;
+}
 
 int hv_dt_fixup_start(uint8_t *r, uint64_t size, uint64_t base, const char *product_name, const char *model_id) {
-    wait_thread_done(); /* never re-point ram under a thread that still reads the old one */
+    hv_dt_fixup_join(); /* never re-point ram under a thread that still reads the old one */
     ram = r;
     ram_size = size;
     ram_base = base;
     want_name[0] = want_model[0] = 0;
     patch_real = 0;
-    active = total_changed = ntracked = have_final = final_adt = diag = identity_logged = 0;
+    amfi_active = amfi_pending;
+    amfi_pending = 0;
+    atomic_store(&active, 0);
+    total_changed = ntracked = have_final = final_adt = diag = identity_logged = 0;
     /* The identity set for this machine, or none. One shot: a later start does not inherit it. */
     memset(&identity, 0, sizeof identity);
     if (id_ready) {
@@ -529,13 +577,15 @@ int hv_dt_fixup_start(uint8_t *r, uint64_t size, uint64_t base, const char *prod
             fprintf(stderr, "hengevm: device tree: \"%s\" is longer than the model slot; leaving it\n", model_id);
         else snprintf(want_model, sizeof want_model, "%s", model_id);
     }
-    active = 1; /* always watch boot_args for amfi_get_out_of_my_way=1 */
-    if (active) {
+    int on = want_name[0] || want_model[0] || have_identity || amfi_active;
+    atomic_store(&active, on ? 1 : 0);
+    if (on) {
         started = now();
-        fprintf(stderr, "hengevm: device tree: watching for the guest's tree (name \"%s\", model \"%s\")\n",
-                want_name[0] ? want_name : "-", want_model[0] ? want_model : "-");
+        fprintf(stderr, "hengevm: device tree: watching for the guest's tree (name \"%s\", model \"%s\", board \"%s\", amfi_bypass %d)\n",
+                want_name[0] ? want_name : "-", want_model[0] ? want_model : "-",
+                identity.board_id[0] ? identity.board_id : "auto", amfi_active);
     }
-    return active;
+    return on ? 1 : 0;
 }
 
 /* Patch an ADT, measuring it first so a value can grow within `room` bytes of root (0: only the
@@ -576,31 +626,35 @@ static int in_tracked_adt(uint64_t hoff) {
 
 /* Rewrite the held final tree in its own format. */
 static int patch_final(void) {
-    if (have_final_ba_off) patch_boot_args_cmdline(final_ba_off);
     patch_real = 1; /* the final tree is this machine's, named by boot_args */
+    int ch = 0;
     if (final_adt) {
         uint64_t span = final_span;
         /* Published length plus the slack a grown value needs: a slot iBoot made
            eight bytes wide holds the full serial only if the tree may grow. */
         uint64_t bound = (final_len > final_span ? final_len : final_span) + 64;
         if (bound > ram_size - final_off) bound = ram_size - final_off;
-        int ch = adt_patch(ram + final_off, bound, bound, &span);
+        ch = adt_patch(ram + final_off, bound, bound, &span);
         if (ch < 0) return 0;
         /* A grown tree is longer than the length boot_args published: publish
-           the new length there too, or the kernel copies a tree missing its tail. */
-        if (span > final_pub_len && have_final_len_off) {
-            memcpy(ram + final_len_off, &span, 8);
+           the new length there too, or the kernel copies a tree missing its tail.
+           deviceTreeLength at boot_args+104 is uint32_t; CommandLine starts at +108. */
+        if (span > final_pub_len && have_final_len_off && final_len_off + 4 <= ram_size) {
+            uint32_t span32 = (uint32_t)span;
+            memcpy(ram + final_len_off, &span32, 4);
             final_pub_len = span;
         }
         if (span > final_len) final_len = span;
         final_span = span;
-        return ch;
+    } else {
+        ch = hv_dt_fixup_blob(ram + final_off, final_len);
     }
-    return hv_dt_fixup_blob(ram + final_off, final_len);
+    if (have_final_ba_off) patch_boot_args_cmdline(final_ba_off);
+    return ch;
 }
 
 int hv_dt_fixup_tree(uint64_t offset, uint64_t len) {
-    if (!active) return 0;
+    if (!atomic_load(&active)) return 0;
     if (have_final && (offset == final_off || !len)) return 1;
     if (offset + 40 > ram_size || len < 40 || len > (1u << 20) || offset + len > ram_size) return 0;
     patch_real = 1; /* boot_args names this tree: it is this machine's */
@@ -699,6 +753,7 @@ static void find_boot_args_tree(void) {
         return;
     }
     for (uint64_t off = 0; off + 0x1000 <= ram_size; off += 0x1000) {
+        if (!atomic_load(&active)) return;
         const uint64_t *q = (const uint64_t *)(ram + off);
         const uint16_t *h = (const uint16_t *)(ram + off);
         if (h[0] < 2 || h[0] > 3 || h[1] < 1 || h[1] > 3) continue; /* revision, version */
@@ -880,7 +935,7 @@ static void find_by_string(void) {
     size_t nlen = strlen(STOCK_NAME) + 1; /* the property value, NUL included */
     uint64_t pos = 0;
     int hits = 0;
-    while (pos + nlen <= ram_size) {
+    while (pos + nlen <= ram_size && atomic_load(&active)) {
         const uint8_t *hit = memmem(ram + pos, ram_size - pos, STOCK_NAME, nlen);
         if (!hit) break;
         uint64_t hoff = (uint64_t)(hit - ram);
@@ -895,10 +950,11 @@ static void find_by_string(void) {
         for (uint64_t b = hoff & ~3ull; b > floor; b -= 4) {
             const uint8_t *c = ram + b;
             if (c[0] != 0xd0 || c[1] != 0x0d || c[2] != 0xfe || c[3] != 0xed) continue;
-            if (!is_dtb(c, ram_size - b) || b + be32(c + 4) <= hoff) continue;
+            HvDtbHeader dh;
+            if (!hv_dtb_header(c, ram_size - b, &dh) || b + dh.total <= hoff) continue;
             fprintf(stderr, "hengevm: device tree: the string sits in a tree at RAM +%llx (%u bytes)\n",
-                    (unsigned long long)b, be32(c + 4));
-            hv_dt_fixup_tree(b, be32(c + 4));
+                    (unsigned long long)b, dh.total);
+            hv_dt_fixup_tree(b, dh.total);
             found = 1;
             break;
         }
@@ -910,7 +966,7 @@ static void find_by_string(void) {
         patch_name_in_place(hoff);
         pos = hoff + nlen;
     }
-    find_by_property();
+    if (atomic_load(&active)) find_by_property();
 }
 
 /* One scan pass. Runs on the background thread (or, in tests, inline). */
@@ -918,6 +974,7 @@ static void scan_pass(void) {
     passes++;
     /* Trees already found may have had a value put back. */
     for (int i = 0; i < ntracked; i++) {
+        if (!atomic_load(&active)) return;
         if (tracked[i] + 40 > ram_size || !is_dtb(ram + tracked[i], ram_size - tracked[i])) continue;
         int n = hv_dt_fixup_blob(ram + tracked[i], ram_size - tracked[i]);
         if (n) {
@@ -927,6 +984,7 @@ static void scan_pass(void) {
         }
     }
     for (int i = 0; i < ntracked_adt; i++) {
+        if (!atomic_load(&active)) return;
         uint64_t off = tracked_adt[i];
         if (off >= ram_size) continue;
         uint64_t room = tracked_adt_span[i] + 64;
@@ -943,6 +1001,7 @@ static void scan_pass(void) {
     }
     /* Page-aligned trees anywhere in RAM: iBoot may load the tree high. */
     for (uint64_t off = 0; off + 40 <= ram_size; off += 0x1000) {
+        if (!atomic_load(&active)) return;
         const uint8_t *b = ram + off;
         if (b[0] != 0xd0 || b[1] != 0x0d || b[2] != 0xfe || b[3] != 0xed) continue;
         magic_seen++;
@@ -960,11 +1019,12 @@ static void scan_pass(void) {
     /* Finer: iBoot's heap allocations are 16-byte aligned, not always page-aligned. */
     uint64_t limit = ram_size < SCAN_WINDOW ? ram_size : SCAN_WINDOW;
     for (uint64_t off = 0; off + 40 <= limit; off += 16) {
+        if ((off & 0xffff) == 0 && !atomic_load(&active)) return;
         const uint8_t *b = ram + off;
         if (b[0] == 0xd0 && b[1] == 0x0d && b[2] == 0xfe && b[3] == 0xed) consider(off, limit - off);
     }
-    find_boot_args_tree();
-    find_by_string();
+    if (atomic_load(&active)) find_boot_args_tree();
+    if (atomic_load(&active)) find_by_string();
 }
 
 void hv_dt_fixup_poll(void) {
@@ -972,7 +1032,7 @@ void hv_dt_fixup_poll(void) {
     double t = now();
     if (t - started > GIVE_UP) {
         fprintf(stderr, "hengevm: device tree: giving up after %.0f s (%d rewritten)\n", GIVE_UP, total_changed);
-        active = 0;
+        atomic_store(&active, 0);
         return;
     }
     /* The final tree, once boot_args has named it: re-patch at once, no throttle. */
@@ -995,26 +1055,24 @@ static void *scan_thread(void *arg) {
         hv_dt_fixup_poll();
         usleep(1000);
     }
-    atomic_store(&scan_busy, 0);
     return NULL;
 }
 
-/* Wait until no scan thread is reading ram any more. */
-static void wait_thread_done(void) {
-    while (atomic_load(&scan_busy)) usleep(1000);
+void hv_dt_fixup_run(void) {
+    if (scan_running || !atomic_load(&active)) return;
+    if (pthread_create(&scan_tid, NULL, scan_thread, NULL) == 0) scan_running = 1;
 }
 
-void hv_dt_fixup_run(void) {
-    wait_thread_done(); /* a previous thread may still be draining from an earlier boot */
-    pthread_t t;
-    atomic_store(&scan_busy, 1); /* before create: the thread may finish before this call looks */
-    if (pthread_create(&t, NULL, scan_thread, NULL) != 0) atomic_store(&scan_busy, 0);
-    else pthread_detach(t);
+void hv_dt_fixup_join(void) {
+    atomic_store(&active, 0);
+    if (!scan_running) return;
+    if (!pthread_equal(scan_tid, pthread_self())) pthread_join(scan_tid, NULL);
+    scan_running = 0;
 }
 
 void hv_dt_fixup_stop(void) {
     int was_active = atomic_exchange(&active, 0);
-    wait_thread_done();
+    hv_dt_fixup_join();
     if (!was_active) return;
     fprintf(stderr, "hengevm: device tree: scan stopped after %llu passes (%llu tree magic seen, %llu valid, %llu name strings); %d string%s rewritten%s\n",
             (unsigned long long)passes, (unsigned long long)magic_seen, (unsigned long long)magic_valid,

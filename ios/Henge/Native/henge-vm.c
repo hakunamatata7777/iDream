@@ -44,7 +44,12 @@ static char identity_soc[32], identity_name[32], identity_model[32];
 static char identity_board[32], identity_serial[32], identity_mlb[32];
 static uint8_t identity_mac[6];
 static int identity_has_mac;
+static int amfi_bypass_enabled;
 static int recovery_boot;
+
+void henge_vm_set_amfi_bypass(int enabled) {
+    amfi_bypass_enabled = enabled ? 1 : 0;
+}
 
 void henge_vm_set_recovery(int enabled) {
     recovery_boot = enabled ? 1 : 0;
@@ -235,11 +240,13 @@ static int boot_or_resume(const char *rom, const char *disk, const char *aux, ui
     }
     HvVmConfig c = {.rom = rom, .disk = disk, .aux = aux, .ecid = ecid, .seed = seed, .ram_mb = ram_mb, .ncpus = cpus, .log = 1,
                     .resuming = resume != NULL,
+                    .amfi_bypass = amfi_bypass_enabled,
                     .serial = identity_serial[0] ? identity_serial : NULL,
                     .model = identity_model[0] ? identity_model : NULL,
                     .soc_name = identity_soc[0] ? identity_soc : NULL,
                     .product_name = identity_name[0] ? identity_name : NULL,
                     .model_id = identity_model[0] ? identity_model : NULL,
+                    .board_id = identity_board[0] ? identity_board : NULL,
                     .mlb = identity_mlb[0] ? identity_mlb : NULL,
                     .has_mac_en0 = identity_has_mac,
                     .jit_rx = jit->rx_addr, .jit_rw = jit->rw_addr, .jit_bytes = jit->size};
@@ -260,7 +267,9 @@ static int boot_or_resume(const char *rom, const char *disk, const char *aux, ui
         }
     }
     if (getenv("HV_STATS")) hv_vm_machine()->stats_interval = atoi(getenv("HV_STATS"));
-    return started(err, errlen, resume);
+    int rc = started(err, errlen, resume);
+    if (rc == 0 && resume) hv_vm_link_flap();
+    return rc;
 }
 
 static volatile int install_step = -1;
