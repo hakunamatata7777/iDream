@@ -124,11 +124,26 @@ jobs:
           rustc --print sysroot
           rustup target list --installed
 
-      # build_ios.sh builds from third_party/build/<name>; the sources are
-      # fetched by fetch_sources.sh, which Husk's own ci_build.sh runs first.
+      # build_ios.sh builds from third_party/build/<name>; fetch only the three
+      # tarballs iDream actually compiles (skipping unused 136MB QEMU and libucontext).
       - name: Fetch Husk's third-party sources
         working-directory: Husk
-        run: bash scripts/fetch_sources.sh
+        run: |
+          set -euo pipefail
+          . scripts/sources.sh
+          mkdir -p third_party/sources third_party/build
+          for url in "$FFI_SRC" "$GLIB_SRC" "$SLIRP_SRC"; do
+            file="third_party/sources/$(basename "$url")"
+            stamp="third_party/build/.unpacked-$(basename "$url")"
+            if [ ! -s "$file" ]; then
+              curl -fL --retry 5 --retry-delay 5 -o "$file.part" "$url"
+              mv "$file.part" "$file"
+            fi
+            if [ ! -f "$stamp" ]; then
+              tar -xf "$file" -C third_party/build
+              touch "$stamp"
+            fi
+          done
 
       # Only these three sysroot pieces are needed: libffi (a glib dep),
       # glib (whose meson subprojects also produce libpcre2-8 and libintl),
