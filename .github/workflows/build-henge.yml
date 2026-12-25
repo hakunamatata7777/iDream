@@ -63,13 +63,14 @@ jobs:
           repository: Leviidev/Husk
           path: Husk
 
-      - name: Cache Husk's sources and prebuilt iOS pieces
-        uses: actions/cache@v4
+      - name: Restore Husk's sources and prebuilt iOS pieces
+        id: cache-husk
+        uses: actions/cache/restore@v4
         with:
           path: |
             Husk/third_party/build
             Husk/build
-          key: husk-ios-arm64-${{ inputs.runner || 'macos-26-intel' }}-${{ hashFiles('Husk/scripts/build_ios.sh', 'Husk/scripts/fetch_sources.sh') }}
+          key: husk-ios-arm64-${{ inputs.runner || 'macos-26-intel' }}-${{ hashFiles('Husk/scripts/build_ios.sh', 'Husk/scripts/fetch_sources.sh', 'Husk/scripts/build_rppairing_ios.sh') }}
 
       - name: Install build tools
         run: |
@@ -98,8 +99,9 @@ jobs:
             sudo mkdir -p /usr/local/bin /usr/local/share
             sudo ditto "$RUNNER_TEMP/xcodegen-pkg/xcodegen/bin" /usr/local/bin
             sudo ditto "$RUNNER_TEMP/xcodegen-pkg/xcodegen/share" /usr/local/share
-            echo "/usr/local/bin" >> "$GITHUB_PATH"
-            export PATH="/usr/local/bin:$PATH"
+            # Do NOT prepend /usr/local/bin to GITHUB_PATH: on macos-26-intel,
+            # /usr/local/bin contains Homebrew's standalone rustc/cargo which would
+            # shadow /usr/local/opt/rustup/bin! /usr/local/bin is already on PATH.
           fi
 
           xcodegen --version
@@ -107,11 +109,20 @@ jobs:
           ninja --version
           pkg-config --version
 
-          # Runner images ship rustup; add the iOS target if it's missing.
+          # Runner images ship rustup; add the iOS target if it's missing and ensure
+          # rustup's toolchain shims stay ahead of /usr/local/bin on PATH.
           rustup target add aarch64-apple-ios || {
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+            export PATH="$HOME/.cargo/bin:$PATH"
             rustup target add aarch64-apple-ios
           }
+          RUSTUP_BIN="$(dirname "$(command -v rustup)")"
+          echo "$RUSTUP_BIN" >> "$GITHUB_PATH"
+          export PATH="$RUSTUP_BIN:$PATH"
+          command -v cargo
+          command -v rustc
+          rustc --print sysroot
+          rustup target list --installed
 
       # build_ios.sh builds from third_party/build/<name>; the sources are
       # fetched by fetch_sources.sh, which Husk's own ci_build.sh runs first.
@@ -130,7 +141,21 @@ jobs:
 
       - name: Build Husk's on-device pairing library
         working-directory: Husk
-        run: bash scripts/build_rppairing_ios.sh
+        run: |
+          if [ -s build/ios-arm64/lib/libhusk_rppairing.a ]; then
+            echo "Using cached libhusk_rppairing.a"
+          else
+            bash scripts/build_rppairing_ios.sh
+          fi
+
+      - name: Save Husk's sources and prebuilt iOS pieces
+        if: steps.cache-husk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            Husk/third_party/build
+            Husk/build
+          key: husk-ios-arm64-${{ inputs.runner || 'macos-26-intel' }}-${{ hashFiles('Husk/scripts/build_ios.sh', 'Husk/scripts/fetch_sources.sh', 'Husk/scripts/build_rppairing_ios.sh') }}
 
       - name: Restore executable permissions on scripts
         working-directory: Henge
