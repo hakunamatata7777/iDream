@@ -267,7 +267,7 @@ struct MacSettingsView: View {
                                 if (mac.hardwareSerial ?? "").isEmpty || (mac.hardwareMLB ?? "").isEmpty || (mac.hardwareMacAddress ?? "").isEmpty {
                                     mac.regenerateHardwareIdentity(resetECID: false)
                                 } else {
-                                    mac.hardwareMLB = MacHardwareIdentity.generateMLB(boardID: preset.boardID)
+                                    mac.hardwareMLB = MacHardwareIdentity.generateMLB(serial: mac.resolvedSerial, boardID: preset.boardID)
                                 }
                                 save()
                             }

@@ -1,0 +1,106 @@
+# Automatically retries `Build iDream IPA` when GitHub's free `xcode-27`
+# hosted macOS runner pool cancels the job after 15 minutes with zero steps
+# ("The job was not acquired by Runner of type hosted even after multiple attempts").
+# Stops automatically once a build succeeds or if a real build step fails.
+
+name: Auto-Retry iDream IPA Build
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version string passed to Build iDream IPA"
+        required: false
+        default: "0.0.4"
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+concurrency:
+  group: auto-retry-idream-ipa
+  cancel-in-progress: false
+
+jobs:
+  check-and-retry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      TARGET_VERSION: ${{ inputs.version || '0.0.4' }}
+      MAX_ATTEMPTS: 36
+    steps:
+      - name: Check Build iDream IPA status and retry if runner unavailable
+        run: |
+          set -euo pipefail
+
+          HEAD_SHA=$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')
+          echo "main HEAD: $HEAD_SHA"
+
+          RUNS_JSON=$(gh api "repos/$REPO/actions/workflows/build-henge.yml/runs?branch=main&per_page=30")
+
+          # 1. If a build for the current main HEAD already succeeded, disable this auto-retry workflow.
+          SUCCESS_URL=$(echo "$RUNS_JSON" | jq -r --arg sha "$HEAD_SHA" \
+            '[.workflow_runs[] | select(.head_sha == $sha and .conclusion == "success")][0].html_url // ""')
+          if [ -n "$SUCCESS_URL" ]; then
+            echo "Build iDream IPA already succeeded for $HEAD_SHA: $SUCCESS_URL"
+            echo "Disabling auto-retry workflow so it stops firing."
+            gh workflow disable auto-retry-ipa.yml -R "$REPO" || true
+            exit 0
+          fi
+
+          # 2. If any build on main is currently queued or running, wait for it.
+          ACTIVE_URL=$(echo "$RUNS_JSON" | jq -r \
+            '[.workflow_runs[] | select(.status == "queued" or .status == "in_progress" or .status == "waiting")][0].html_url // ""')
+          if [ -n "$ACTIVE_URL" ]; then
+            echo "A Build iDream IPA run is already active: $ACTIVE_URL"
+            exit 0
+          fi
+
+          # 3. Inspect the most recent run for current main HEAD.
+          LATEST_ID=$(echo "$RUNS_JSON" | jq -r --arg sha "$HEAD_SHA" \
+            '[.workflow_runs[] | select(.head_sha == $sha)][0].id // ""')
+          ATTEMPT_COUNT=$(echo "$RUNS_JSON" | jq -r --arg sha "$HEAD_SHA" \
+            '[.workflow_runs[] | select(.head_sha == $sha) | (.run_attempt // 1)] | add // 0')
+
+          if [ -z "$LATEST_ID" ]; then
+            echo "No Build iDream IPA run on main for $HEAD_SHA yet. Dispatching first run (version=$TARGET_VERSION)..."
+            gh workflow run build-henge.yml -R "$REPO" --ref main -f "version=$TARGET_VERSION"
+            exit 0
+          fi
+
+          echo "Latest run for $HEAD_SHA: id=$LATEST_ID (total attempts so far: $ATTEMPT_COUNT)"
+          if [ "$ATTEMPT_COUNT" -ge "$MAX_ATTEMPTS" ]; then
+            echo "Reached MAX_ATTEMPTS ($MAX_ATTEMPTS). Stopping automatic retries."
+            gh workflow disable auto-retry-ipa.yml -R "$REPO" || true
+            exit 0
+          fi
+
+          JOBS_JSON=$(gh api "repos/$REPO/actions/runs/$LATEST_ID/jobs")
+          JOB_ID=$(echo "$JOBS_JSON" | jq -r '.jobs[0].id // ""')
+          STEP_COUNT=$(echo "$JOBS_JSON" | jq -r '(.jobs[0].steps // []) | length')
+          JOB_CONCLUSION=$(echo "$JOBS_JSON" | jq -r '.jobs[0].conclusion // ""')
+
+          if [ -z "$JOB_ID" ]; then
+            echo "No job metadata found for run $LATEST_ID; dispatching a fresh build..."
+            gh workflow run build-henge.yml -R "$REPO" --ref main -f "version=$TARGET_VERSION"
+            exit 0
+          fi
+
+          ANNOTATIONS=$(gh api "repos/$REPO/check-runs/$JOB_ID/annotations" --jq '[.[].message] | join(" | ")' || true)
+          echo "Job $JOB_ID: conclusion=$JOB_CONCLUSION, steps=$STEP_COUNT, annotations=$ANNOTATIONS"
+
+          if [ "$STEP_COUNT" -eq 0 ] && echo "$ANNOTATIONS" | grep -qiE "not acquired by Runner|capacity constraints|Internal server error"; then
+            echo "Run $LATEST_ID failed due to GitHub xcode-27 runner shortage (0 steps ran). Retrying..."
+            if ! gh run rerun "$LATEST_ID" -R "$REPO"; then
+              echo "gh run rerun failed; dispatching a fresh workflow run..."
+              gh workflow run build-henge.yml -R "$REPO" --ref main -f "version=$TARGET_VERSION"
+            fi
+          else
+            echo "Run $LATEST_ID had a real failure or manual cancellation (steps=$STEP_COUNT, conclusion=$JOB_CONCLUSION). Not retrying automatically."
+            gh workflow disable auto-retry-ipa.yml -R "$REPO" || true
+          fi
