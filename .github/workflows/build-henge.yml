@@ -18,9 +18,17 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Optional version override (e.g. 0.0.2). Leave empty to auto-detect from latest GitHub Release."
+        description: "Optional version override (e.g. 0.0.4). Leave empty to auto-detect from latest GitHub Release."
         required: false
         default: ""
+      runner:
+        description: "GitHub-hosted macOS runner (macos-26-intel avoids arm64 xcode-27 queue starvation)"
+        required: false
+        type: choice
+        default: "macos-26-intel"
+        options:
+          - "macos-26-intel"
+          - "xcode-27"
 
 env:
   HUSK: ${{ github.workspace }}/Husk
@@ -32,10 +40,9 @@ env:
 
 jobs:
   build:
-    # Xcode 27 image (arm64, GA since Oct 2026). Plain `xcode-27` is a standard
-    # runner, so it's free on public repos; `xcode-27-xlarge` is a paid larger
-    # runner. Table: https://github.com/actions/runner-images#available-images
-    runs-on: xcode-27
+    # Default to macos-26-intel (Xcode 26.6, 4 Intel CPUs, 14 GB RAM) to avoid
+    # Apple Silicon hosted runner capacity timeouts; xcode-27 remains selectable.
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 120
 
     steps:
@@ -61,7 +68,7 @@ jobs:
           path: |
             Husk/third_party/build
             Husk/build
-          key: husk-ios-arm64-${{ hashFiles('Husk/scripts/build_ios.sh', 'Husk/scripts/fetch_sources.sh') }}
+          key: husk-ios-arm64-${{ inputs.runner || 'macos-26-intel' }}-${{ hashFiles('Husk/scripts/build_ios.sh', 'Husk/scripts/fetch_sources.sh') }}
 
       - name: Install build tools
         run: |
