@@ -1,0 +1,63 @@
+name: Publish IPA Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Build iDream IPA workflow run ID"
+        required: true
+        type: string
+      artifact_name:
+        description: "Artifact name to publish"
+        required: true
+        type: string
+      tag:
+        description: "Release tag (e.g. v0.0.4-build297)"
+        required: true
+        type: string
+      title:
+        description: "Release title"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download built IPA artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+          ARTIFACT_NAME: ${{ inputs.artifact_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          gh run download "$RUN_ID" --repo "${{ github.repository }}" -n "$ARTIFACT_NAME" -D out
+          find out -maxdepth 3 -ls
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          TITLE: ${{ inputs.title }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          IPA="$(find out -name '*.ipa' | head -n 1)"
+          test -n "$IPA"
+          RELEASE_TITLE="${TITLE:-iDream $TAG}"
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$IPA" --repo "${{ github.repository }}" --clobber
+          else
+            gh release create "$TAG" "$IPA" \
+              --repo "${{ github.repository }}" \
+              --title "$RELEASE_TITLE" \
+              --notes "Published from Build iDream IPA run $RUN_ID."
+          fi
+          gh release view "$TAG" --repo "${{ github.repository }}" --json url,assets
