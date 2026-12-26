@@ -44,6 +44,7 @@ struct RootView: View {
     @ObservedObject private var moreRam = MoreRamCoordinator.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var running: VirtualMac?
+    @State private var startInRecovery = false
     @State private var tab = Tab.macs
     @AppStorage(DeskAppearance.key) private var appearance = DeskAppearance.system
 
@@ -51,7 +52,7 @@ struct RootView: View {
         let _ = interfaceLocale
         ZStack {
             TabView(selection: $tab) {
-                HomeView(running: $running, tab: $tab)
+                HomeView(running: $running, startInRecovery: $startInRecovery, tab: $tab)
                     .tabItem { Label(L10n.text("My Macs"), systemImage: "macwindow") }
                     .tag(Tab.macs)
                 InstallView()
@@ -63,7 +64,10 @@ struct RootView: View {
             }
             .tint(Desk.accentLight)
             if let running {
-                SessionView(mac: running) { self.running = nil }
+                SessionView(mac: running, startInRecovery: startInRecovery) {
+                    self.running = nil
+                    self.startInRecovery = false
+                }
                     .environment(\.colorScheme, .dark) // still dark while it fades out over a light page
                     .transition(.opacity)
             }
@@ -101,9 +105,13 @@ struct RootView: View {
         .task { // testing only: HENGE_AUTOPILOT
             await Autopilot.run { mac in
                 // A session still on screen (its Mac stopped) is closed first: the same value again would start nothing.
+                startInRecovery = false
                 guard running != nil else { running = mac; return }
                 running = nil
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { running = mac }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    startInRecovery = false
+                    running = mac
+                }
             }
         }
     }

@@ -7,6 +7,7 @@ import GameController
 struct SessionView: View {
     @Environment(\.locale) private var interfaceLocale
     let mac: VirtualMac
+    let startInRecovery: Bool
     let close: () -> Void
 
     @StateObject private var display = DisplayRouter()
@@ -14,6 +15,13 @@ struct SessionView: View {
     @State private var state: Int32 = 0
     @State private var bootAttempt = 0
     @State private var recoveryBootHops = 0
+
+    init(mac: VirtualMac, startInRecovery: Bool = false, close: @escaping () -> Void) {
+        self.mac = mac
+        self.startInRecovery = startInRecovery
+        self.close = close
+        _recoveryBootHops = State(initialValue: startInRecovery ? 1 : 0)
+    }
     @State private var retainedSnapshot = false
     @State private var confirmDiscard = false
     @State private var cpusOn: Int32 = 0
@@ -704,8 +712,9 @@ struct SessionView: View {
                     if state == 1 {
                         Button(L10n.text("Reboot to Recovery"), role: .destructive) {
                             showDetails = false
-                            recoveryBootHops = 2
+                            recoveryBootHops = 1
                             let currentMac = runningMac ?? mac
+                            try? InstantResume.discard(for: currentMac)
                             InstantResume.forceStop(currentMac)
                         }
                     }
@@ -976,6 +985,10 @@ struct SessionView: View {
         let wantRecovery = recoveryBootHops > 0
         if recoveryBootHops > 0 {
             recoveryBootHops -= 1
+        }
+        if wantRecovery {
+            try? InstantResume.discard(for: configuredMac)
+            HengeLog.log("session", "booting into 1TR macOS Recovery Mode (VMAppleCfg+0x34 bit 16)")
         }
         henge_vm_set_recovery(wantRecovery ? 1 : 0)
         let rc: Int32

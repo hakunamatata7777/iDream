@@ -20,6 +20,7 @@ typedef struct HvVmConfig {
     int log;                  /* m->log */
     int no_net, no_sound;
     int installer;            /* boot the ROM in DFU mode with the USB device port (installing macOS) */
+    int recovery;             /* boot into 1TR macOS Recovery (VMAppleCfg+0x34 bit 16; keeps stock VirtualMac2,1 identity) */
     int resuming;             /* restoring a saved RAM snapshot (skip boot-time dt_fixup scan) */
     int amfi_bypass;          /* opt-in amfi_get_out_of_my_way=1 boot-arg for GPS simulation (off by default) */
     int strict_icloud;        /* verified minimal iCloud mode: stock cfg model/mlb/soc, XOR MACs, root model+MLB only */

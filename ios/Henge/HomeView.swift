@@ -13,6 +13,7 @@ struct HomeView: View {
     private enum FolderPicker { case attachExternal, importCopy }
 
     @Binding var running: VirtualMac?
+    @Binding var startInRecovery: Bool
     @Binding var tab: RootView.Tab
     @State private var folderPicker: FolderPicker?
     @State private var jitReady = JITBootstrap.ready
@@ -36,7 +37,14 @@ struct HomeView: View {
                         MacHero(
                             mac: mac,
                             jitReady: jitReady,
-                            start: { running = machines.all.first(where: { $0.id == mac.id }) ?? mac },
+                            start: {
+                                startInRecovery = false
+                                running = machines.all.first(where: { $0.id == mac.id }) ?? mac
+                            },
+                            startRecovery: {
+                                startInRecovery = true
+                                running = machines.all.first(where: { $0.id == mac.id }) ?? mac
+                            },
                             turnOnJIT: { jit.enable() },
                             refreshDrive: {
                                 extStorage.refreshConnection()
@@ -275,6 +283,7 @@ private struct MacHero: View {
     let mac: VirtualMac
     let jitReady: Bool
     let start: () -> Void
+    let startRecovery: () -> Void
     let turnOnJIT: () -> Void
     let refreshDrive: () -> Void
     let jitNote: String?
@@ -347,6 +356,15 @@ private struct MacHero: View {
                     }
                     .buttonStyle(DeskButtonStyle())
                     .padding(.top, 15)
+                    Button(action: startRecovery) {
+                        Label(L10n.text("Start in Recovery Mode"), systemImage: "wrench.and.screwdriver")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Desk.accentLight)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 4)
                 }
             } else {
                 if let jitNote {

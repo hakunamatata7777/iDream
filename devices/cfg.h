@@ -12,6 +12,7 @@ typedef struct HvCfgParams {
     uint64_t ecid;
     uint64_t ram_size;
     uint32_t run_installer1, run_installer2;
+    uint32_t boot_recovery; /* nonzero: set VMAppleCfg+0x34 bit 16 (virtual power button -> 1TR macOS Recovery) */
     uint32_t rnd;
     uint8_t mac_en0[6], mac_en1[6], mac_wifi0[6], mac_bt0[6];
     const char *serial, *model, *mlb, *soc_name; /* NULL: QEMU's defaults */
