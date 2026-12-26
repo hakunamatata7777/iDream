@@ -976,6 +976,16 @@ struct SessionView: View {
         if activeCPUs != configuredMac.configuredCPUs {
             HengeLog.log("session", "adaptive CPU count: \(activeCPUs) of configured \(configuredMac.configuredCPUs) for host")
         }
+        let bootCPUCount: Int
+        let safeCap = Device.maxSafeCPUs
+        if Device.physicalMemoryGB <= 8,
+           ProcessInfo.processInfo.environment["HV_ALLOW_ALL_CPUS"] == nil,
+           activeCPUs > safeCap {
+            bootCPUCount = safeCap
+            HengeLog.log("session", "balancing vCPUs \(activeCPUs) -> \(safeCap) cores to reserve host headroom for Metal GPU & I/O")
+        } else {
+            bootCPUCount = activeCPUs
+        }
         let hasSnapshot: Bool
         do { hasSnapshot = try InstantResume.snapshotExists(for: configuredMac) }
         catch {
@@ -998,15 +1008,15 @@ struct SessionView: View {
                 error = L10n.text("\"Auto-Save State on Background\" is disabled. Your snapshot is preserved; re-enable it in Settings to resume.")
                 return
             }
-            guard let at = InstantResume.saved(for: configuredMac, ramMB: ram, cpus: activeCPUs) else {
+            guard let at = InstantResume.saved(for: configuredMac, ramMB: ram, cpus: bootCPUCount) else {
                 retainedSnapshot = true
                 error = L10n.text("Could not load snapshot due to a version or hardware mismatch. Your snapshot is preserved; verify your app version, RAM, and CPU settings.")
                 return
             }
             HengeLog.log("resume", "picking up the Mac saved \(Int(Date().timeIntervalSince(at))) s ago")
             let t0 = Date()
-            rc = henge_vm_resume(configuredMac.rom.path, configuredMac.disk.path, configuredMac.aux.path, configuredMac.ecid, configuredMac.seed, ram, Int32(activeCPUs),
-                                 InstantResume.file(for: configuredMac).path, InstantResume.ident(for: configuredMac, ramMB: ram, cpus: activeCPUs), &buffer, buffer.count)
+            rc = henge_vm_resume(configuredMac.rom.path, configuredMac.disk.path, configuredMac.aux.path, configuredMac.ecid, configuredMac.seed, ram, Int32(bootCPUCount),
+                                 InstantResume.file(for: configuredMac).path, InstantResume.ident(for: configuredMac, ramMB: ram, cpus: bootCPUCount), &buffer, buffer.count)
             if rc == 0 {
                 HengeLog.log("resume", String(format: "resumed in %.1f s", Date().timeIntervalSince(t0)))
             } else {
@@ -1017,27 +1027,14 @@ struct SessionView: View {
                 return
             }
         } else {
-            let bootCPUCount: Int
-            let safeCap = Device.maxSafeCPUs
-            if Device.physicalMemoryGB <= 8,
-               ProcessInfo.processInfo.environment["HV_ALLOW_ALL_CPUS"] == nil,
-               activeCPUs > safeCap {
-                bootCPUCount = safeCap
-                HengeLog.log("session", "balancing vCPUs \(activeCPUs) -> \(safeCap) cores to reserve host headroom for Metal GPU & I/O")
-            } else {
-                bootCPUCount = activeCPUs
-            }
             rc = henge_vm_boot(configuredMac.rom.path, configuredMac.disk.path, configuredMac.aux.path, configuredMac.ecid, configuredMac.seed, ram, Int32(bootCPUCount), &buffer, buffer.count)
-            if rc == 0 {
-                bootCPUs = bootCPUCount
-            }
         }
         if rc != 0 {
             error = String(cString: buffer)
             return
         }
         bootRAM = ram
-        if hasSnapshot && !wantRecovery { bootCPUs = activeCPUs }
+        bootCPUs = bootCPUCount
         ramMode = henge_vm_ram_mode()
         henge_vm_set_cursor_style(Int32(cursorScale), sharpCursor ? 1 : 0)
         HengeLog.log("session", "active RAM \(ram) MB, CPUs \(bootCPUs), backing mode \(ramMode)")

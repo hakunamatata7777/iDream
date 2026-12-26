@@ -487,13 +487,20 @@ struct InstallView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(r.name).font(.system(size: 16, weight: .medium)).foregroundStyle(Desk.text)
-                    if r.id == "26B123" || r.name.contains("27.2") {
+                    if r.id == "26C91" || r.name.contains("27.3.1") {
                         Text(L10n.text("Recommended"))
                             .font(.system(size: 10, weight: .bold))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
                             .background(Desk.accent.opacity(0.22), in: Capsule())
                             .foregroundStyle(Desk.accentLight)
+                        Text(L10n.text("Tested • Apple ID"))
+                            .font(.system(size: 10, weight: .bold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Desk.good.opacity(0.2), in: Capsule())
+                            .foregroundStyle(Desk.good)
+                    } else if r.id == "26C62" || r.id == "26B123" || r.name.contains("27.3") || r.name.contains("27.2") {
                         Text(L10n.text("Tested • Apple ID"))
                             .font(.system(size: 10, weight: .bold))
                             .padding(.horizontal, 7)

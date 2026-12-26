@@ -105,7 +105,16 @@ void hv_platform_from_ecid(HvPlatformId *out, uint64_t ecid, const uint8_t mac[6
        three characters shifted in (C07CSCCD3LQT -> C07CSCSCCD3LQTBGD), which a guest that
        compares the two -- and a person reading the log -- sees as one value written twice. */
     uint64_t m = mix(ecid ^ 0x9e3779b97f4a7c15ull);
-    memcpy(out->mlb, out->serial, 5);
+    uint64_t m_pad = mix(ecid ^ 0x53455249414c35ull);
+    size_t slen = strlen(out->serial);
+    for (int i = 0; i < 5; i++) {
+        if ((size_t)i < slen && strchr(alphabet, out->serial[i])) {
+            out->mlb[i] = out->serial[i];
+        } else {
+            out->mlb[i] = alphabet[m_pad % (sizeof alphabet - 1)];
+            m_pad /= sizeof alphabet - 1;
+        }
+    }
     for (int i = 5; i < 16; i++) {
         out->mlb[i] = alphabet[m % (sizeof alphabet - 1)];
         m /= sizeof alphabet - 1;
