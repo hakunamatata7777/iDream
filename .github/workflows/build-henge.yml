@@ -201,6 +201,19 @@ jobs:
             LATEST_TAG="${LATEST_TAG#v}"
             if [[ "$LATEST_TAG" =~ ^([0-9]+(\.[0-9]+){1,2})(-[A-Za-z0-9._-]+)?$ ]]; then
               VERSION="${BASH_REMATCH[1]}"
+            fi
+          fi
+          if [ -z "$VERSION" ] && [ -f source.json ]; then
+            SRC_VER="$(jq -r '.apps[0].versions[0].version // ""' source.json 2>/dev/null || true)"
+            if [[ "$SRC_VER" =~ ^([0-9]+(\.[0-9]+){1,2})$ ]]; then
+              VERSION="${BASH_REMATCH[1]}"
+            fi
+          fi
+          if [ -z "$VERSION" ]; then
+            GIT_TAG="$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1 || true)"
+            GIT_TAG="${GIT_TAG#v}"
+            if [[ "$GIT_TAG" =~ ^([0-9]+(\.[0-9]+){1,2})(-[A-Za-z0-9._-]+)?$ ]]; then
+              VERSION="${BASH_REMATCH[1]}"
             else
               VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' ios/Henge/Info.plist)"
             fi

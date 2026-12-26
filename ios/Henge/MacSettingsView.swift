@@ -372,13 +372,29 @@ struct MacSettingsView: View {
                         L10n.text("Strict iCloud Mode (Recommended)"),
                         isOn: Binding(
                             get: { mac.effectiveStrictIcloudMode },
-                            set: { mac.strictIcloudMode = $0; save() }
+                            set: { enabled in
+                                mac.strictIcloudMode = enabled
+                                if enabled {
+                                    mac.amfiBypass = false
+                                    if mac.resolvedModelID != MacHardwareIdentity.classicModelID && mac.resolvedModelID != "Macmini9,1" {
+                                        mac.hardwareProductName = "Mac mini"
+                                        mac.hardwareModelID = MacHardwareIdentity.classicModelID
+                                        mac.hardwareBoardID = "J174AP"
+                                        mac.hardwareChipName = "Apple M1"
+                                    }
+                                    if mac.resolvedModelID == MacHardwareIdentity.classicModelID &&
+                                        ((mac.hardwareSerial ?? "").count != 12 || !MacHardwareIdentity.isValidMLB(mac.hardwareMLB ?? "", serial: mac.resolvedSerial)) {
+                                        mac.regenerateHardwareIdentity(resetECID: false)
+                                    }
+                                }
+                                save()
+                            }
                         )
                     )
                     .font(.system(size: 15))
                     .disabled(hardwareLocked)
 
-                    Text(L10n.text("Uses the verified minimal Macmini8,1 identity (root model + MLB + serial + Apple OUI MAC only) without overwriting compatible, board-id, model-number, or system-id. Required to avoid ICLOUD_UNSUPPORTED_DEVICE on macOS 27.2. Applies on next cold boot."))
+                    Text(L10n.text("Uses the verified minimal Macmini8,1 identity (root model + MLB + serial + Apple OUI MAC only) without overwriting compatible, board-id, model-number, or system-id. Required to avoid ICLOUD_UNSUPPORTED_DEVICE on macOS 27.2 / 27.3+. Applies on next cold boot."))
                         .font(.system(size: 12))
                         .foregroundStyle(Desk.dim)
 

@@ -122,6 +122,16 @@ static void test_serial_override(void) {
     CHECK(mlb_valid(a.mlb));                   /* a hand-written serial still gets a valid board */
     hv_platform_from_ecid(&b, 0x1234, mac, "");
     CHECK(strcmp(b.serial, a.serial) != 0);    /* empty means derived, not an empty serial */
+    hv_platform_from_ecid(&b, 0x1234, mac, "C07");
+    CHECK(!strcmp(b.serial, "C07"));
+    CHECK(strlen(b.mlb) == 17);
+    CHECK(memcmp(b.mlb, "C07", 3) == 0);
+    CHECK(apple_chars(b.mlb, 17));
+    CHECK(mlb_valid(b.mlb));                   /* short manual serial never embeds NUL bytes in MLB */
+    hv_platform_from_ecid(&b, 0x1234, mac, "IO-12");
+    CHECK(strlen(b.mlb) == 17);
+    CHECK(apple_chars(b.mlb, 17));
+    CHECK(mlb_valid(b.mlb));
     hv_platform_from_ecid(&b, 0x1234, mac, NULL);
     CHECK(strlen(b.serial) == 10);
 }

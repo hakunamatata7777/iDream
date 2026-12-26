@@ -59,9 +59,9 @@ enum MacHardwareIdentity {
               "CDFGHJKLWXYZ".contains(chars[3]) else { return nil }
         let half = yearIndex % 2 == 0 ? "123456789CDFGHJKLMNPQRTVWX" : "123456789CDFGHJKLMNPQRTVWXY"
         guard half.contains(chars[4]),
-              let weekIndex = Array("123456789CDFGHJKLMNPQRSTVWXYZ").firstIndex(of: chars[4]) else { return nil }
+              let weekIndex = Array("123456789CDFGHJKLMNPQRTVWXY").firstIndex(of: chars[4]) else { return nil }
         var year = yearIndex / 2
-        var week = weekIndex + (yearIndex % 2 == 0 ? 0 : 27)
+        var week = weekIndex + (yearIndex % 2 == 0 ? 0 : 26)
         if week == 0 { week = 53; year = (year + 9) % 10 }
         return "C07\(year)\(String(format: "%02d", week))"
     }
