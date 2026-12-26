@@ -22,9 +22,9 @@ typedef struct VMAppleCfg {
     uint64_t ecid;            /* 0x018 */
     uint64_t ram_size;        /* 0x020 */
     uint32_t run_installer1;  /* 0x028 */
-    uint32_t unk5;            /* 0x02c */
+    uint32_t unk5;            /* 0x02c: SDOM (Security Domain; 1 = production) */
     uint32_t unk6;            /* 0x030 */
-    uint32_t run_installer2;  /* 0x034 */
+    uint32_t run_installer2;  /* 0x034: bit 0 = force DFU (AVPBooter), bit 16 = virtual power button / 1TR Recovery (LLB) */
     uint32_t rnd;             /* 0x038 */
     uint32_t unk7;            /* 0x03c */
     uint8_t mac_en0[8];       /* 0x040: six bytes and two of padding */
@@ -45,6 +45,8 @@ typedef struct VMAppleCfg {
 /* QEMU's comments put serial at 0x380, but its struct (whose layout the guest
    actually sees) has cpu_ids[0x80] of 4 bytes, so the real offsets follow the
    struct. These pin the layout to QEMU's definition. */
+_Static_assert(offsetof(VMAppleCfg, unk5) == 0x2c, "cfg layout");
+_Static_assert(offsetof(VMAppleCfg, run_installer2) == 0x34, "cfg layout");
 _Static_assert(offsetof(VMAppleCfg, mac_en0) == 0x40, "cfg layout");
 _Static_assert(offsetof(VMAppleCfg, cpu_ids) == 0x100, "cfg layout");
 _Static_assert(offsetof(VMAppleCfg, serial) == 0x500, "cfg layout");
@@ -100,7 +102,7 @@ uint8_t *hv_cfg_create(HvMachine *m, uint64_t pa, const HvCfgParams *p) {
     c->run_installer1 = p->run_installer1;
     c->unk5 = 1;
     c->unk6 = 1;
-    c->run_installer2 = p->run_installer2;
+    c->run_installer2 = p->run_installer2 | (p->boot_recovery ? (1u << 16) : 0u);
     c->rnd = p->rnd;
     c->unk7 = 0;
     memcpy(c->mac_en0, p->mac_en0, 6);

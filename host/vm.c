@@ -298,8 +298,9 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
         snprintf(id.soc_name, sizeof id.soc_name, "%s", c->soc_name);
     if (c->mlb && hv_platform_mlb_matches_serial(c->mlb, id.serial))
         snprintf(id.mlb, sizeof id.mlb, "%s", c->mlb);
+    int stock_boot = c->installer || c->recovery;
     HvCfgParams cfg = {.nr_cpus = (uint32_t)ncpus, .ecid = c->ecid, .seed = c->seed, .serial = id.serial};
-    if (!c->strict_icloud && !c->installer) {
+    if (!c->strict_icloud && !stock_boot) {
         cfg.model = id.model;
         cfg.soc_name = id.soc_name;
         cfg.mlb = id.mlb;
@@ -315,6 +316,7 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
     memcpy(cfg.mac_bt0, mac, 6);
     cfg.mac_bt0[5] = (uint8_t)(mac[5] ^ 3u);
     if (c->installer) cfg.run_installer1 = cfg.run_installer2 = 1;
+    else if (c->recovery) cfg.boot_recovery = 1;
     if (getenv("HV_RUN_INSTALLER")) { /* experiment: "a,b" for the two installer words */
         unsigned a = 0, b2 = 0;
         sscanf(getenv("HV_RUN_INSTALLER"), "%u,%u", &a, &b2);
@@ -324,7 +326,7 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
         return fail(err, errlen, "Cannot build the machine (not enough memory for the guest's RAM?).");
     if (hv_vmapple_load_rom(&board, c->rom) != 0) return fail(err, errlen, "Cannot read the ROM (AVPBooter.vmapple2.bin).");
     hv_vmapple_reset_cpu(&board);
-    if (c->strict_icloud && !c->installer) {
+    if (c->strict_icloud && !stock_boot) {
         /* Verified macOS 15/26/27.2 iCloud path: patch ONLY root `model` and `mlb-serial-number`
            synchronously at early kernel entry, keeping authentic `compatible`, `system-id`,
            `model-number`, `target-type`, `target-sub-type`, and `product-name` intact. */
@@ -338,11 +340,11 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
                       hv_dt_fixup_start(board.ram, board.ram_size, VMAPPLE_MEM, NULL, NULL);
     } else {
         hv_legacy_vmm_configure(&m);
-        hv_dt_fixup_set_identity((c->installer || c->resuming) ? NULL : &id);
-        hv_dt_fixup_set_amfi_bypass((c->installer || c->resuming) ? 0 : c->amfi_bypass);
-        dt_fixup_on = !c->installer && !c->resuming && hv_dt_fixup_start(board.ram, board.ram_size, VMAPPLE_MEM,
-                                                                         c->product_name && *c->product_name ? c->product_name : id.product_name,
-                                                                         c->model_id && *c->model_id ? c->model_id : id.model);
+        hv_dt_fixup_set_identity((stock_boot || c->resuming) ? NULL : &id);
+        hv_dt_fixup_set_amfi_bypass((stock_boot || c->resuming) ? 0 : c->amfi_bypass);
+        dt_fixup_on = !stock_boot && !c->resuming && hv_dt_fixup_start(board.ram, board.ram_size, VMAPPLE_MEM,
+                                                                       c->product_name && *c->product_name ? c->product_name : id.product_name,
+                                                                       c->model_id && *c->model_id ? c->model_id : id.model);
     }
     if (dt_fixup_on) hv_dt_fixup_run();
     if (board.net && !c->no_net) {

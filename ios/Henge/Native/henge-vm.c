@@ -244,6 +244,7 @@ static int boot_or_resume(const char *rom, const char *disk, const char *aux, ui
         return failed_start();
     }
     HvVmConfig c = {.rom = rom, .disk = disk, .aux = aux, .ecid = ecid, .seed = seed, .ram_mb = ram_mb, .ncpus = cpus, .log = 1,
+                    .recovery = (resume == NULL && recovery_boot) ? 1 : 0,
                     .resuming = resume != NULL,
                     .amfi_bypass = amfi_bypass_enabled,
                     .strict_icloud = strict_icloud_enabled,
@@ -257,13 +258,8 @@ static int boot_or_resume(const char *rom, const char *disk, const char *aux, ui
                     .has_mac_en0 = identity_has_mac,
                     .jit_rx = jit->rx_addr, .jit_rw = jit->rw_addr, .jit_bytes = jit->size};
     if (identity_has_mac) memcpy(c.mac_en0, identity_mac, 6);
-    if (recovery_boot) {
-        setenv("HV_CFG_POKE", "0x2c=0", 1);
-    } else {
-        unsetenv("HV_CFG_POKE");
-    }
-    fprintf(stderr, "henge: booting with %d CPUs, %llu MB RAM, a %zu MB JIT region (strict_icloud=%d)\n", cpus,
-            (unsigned long long)ram_mb, jit->size >> 20, strict_icloud_enabled);
+    fprintf(stderr, "henge: booting with %d CPUs, %llu MB RAM, a %zu MB JIT region (strict_icloud=%d, recovery=%d)\n", cpus,
+            (unsigned long long)ram_mb, jit->size >> 20, strict_icloud_enabled, c.recovery);
     if (hv_vm_create(&c, err, errlen) != 0) return failed_start();
     if (resume) {
         int restored = hv_snapshot_restore(resume, ident, err, errlen);
